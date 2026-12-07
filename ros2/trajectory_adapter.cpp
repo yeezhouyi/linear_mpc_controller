@@ -67,6 +67,22 @@ std::vector<TrackPoint> adaptPath(const nav_msgs::msg::Path & path, const Adapte
     }
     pts[i].v = std::min(v, p.v_max);
   }
+  if (p.a_dec > 0.0 && n >= 2) {
+    // Backward deceleration pass toward terminal speed v_end, then forward accel pass.
+    pts[n - 1].v = std::min(pts[n - 1].v, std::max(0.0, p.v_end));
+    for (size_t idx = n - 1; idx > 0; --idx) {
+      const double ds = std::max(0.0, pts[idx].s - pts[idx - 1].s);
+      const double v_next = pts[idx].v;
+      const double v_cap = std::sqrt(v_next * v_next + 2.0 * p.a_dec * ds);
+      pts[idx - 1].v = std::min(pts[idx - 1].v, v_cap);
+    }
+    for (size_t idx = 1; idx < n; ++idx) {
+      const double ds = std::max(0.0, pts[idx].s - pts[idx - 1].s);
+      const double v_prev = pts[idx - 1].v;
+      const double v_cap = std::sqrt(v_prev * v_prev + 2.0 * p.a_dec * ds);
+      pts[idx].v = std::min(pts[idx].v, v_cap);
+    }
+  }
   return pts;
 }
 

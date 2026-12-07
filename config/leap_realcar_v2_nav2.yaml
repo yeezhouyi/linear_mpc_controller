@@ -1,0 +1,101 @@
+controller_server:
+  ros__parameters:
+    use_sim_time: false
+    controller_frequency: 20.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]
+    odom_topic: "/odometry/filtered"
+
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.08
+      movement_time_allowance: 12.0
+
+    general_goal_checker:
+      stateful: true
+      plugin: "nav2_controller::StoppedGoalChecker"
+      xy_goal_tolerance: 0.015
+      yaw_goal_tolerance: 0.030
+      trans_stopped_velocity: 0.03
+      rot_stopped_velocity: 0.08
+
+    FollowPath:
+      plugin: "linear_mpc_controller::LinearMpcNav2Controller"
+      odom_frame_id: "odom"
+      Ts: 0.05
+      N: 20
+      v_min: 0.0
+      v_max: 0.22
+      omega_max: 1.0
+      a_max: 0.55
+      alpha_max: 2.0
+      Q_diag: [50.0, 12.0, 2.5, 1.5]
+      Q_F_diag: [100.0, 24.0, 5.0, 3.0]
+      S_diag: [0.3, 0.3]
+      qp_max_iter: 1500
+      qp_fail_max: 3
+      ambiguous_max: 5
+      tf_tolerance: 0.2
+
+      adapter_v_default: 0.18
+      adapter_curve_speed: 0.36
+      adapter_a_dec: 0.25
+      adapter_v_end: 0.05
+
+      enable_delay_compensation: true
+      control_delay_s: 0.04
+      tau_v_s: 0.03
+      tau_omega_s: 0.035
+
+      enable_yaw_dob: true
+      dob_cutoff_hz: 2.0
+      dob_max_disturbance_rad_s: 0.35
+
+      enable_terminal_docking: true
+      dock_enter_dist_m: 0.08
+      dock_pos_tol_m: 0.010
+      dock_yaw_tol_rad: 0.026
+      dock_v_min_crawl: 0.055
+      dock_omega_min_align: 0.48
+      dock_v_max: 0.12
+      dock_omega_max: 0.8
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_link
+      use_sim_time: false
+      rolling_window: true
+      width: 4
+      height: 4
+      resolution: 0.05
+      robot_radius: 0.11
+      plugins: ["obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          data_type: "LaserScan"
+          raytrace_max_range: 3.5
+          raytrace_min_range: 0.05
+          obstacle_max_range: 3.0
+          obstacle_min_range: 0.05
+          inf_is_valid: true
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: 0.16
+      always_send_full_costmap: true
