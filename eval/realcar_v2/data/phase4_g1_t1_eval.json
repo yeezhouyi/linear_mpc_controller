@@ -1,0 +1,40 @@
+{
+  "runner": {
+    "mode": "straight",
+    "status": "SUCCEEDED",
+    "elapsed_s": 9.9,
+    "target_rel_body": [
+      1.2,
+      0.0,
+      0.0
+    ],
+    "ekf_rel_body": [
+      1.2037,
+      0.0001,
+      1.059
+    ],
+    "raw_odom_rel_body": [
+      1.2072,
+      0.0865,
+      7.39
+    ],
+    "ekf_endpoint_err_mm": 3.73,
+    "ekf_yaw_err_deg": 1.059
+  },
+  "peak_v_nav": 0.1836,
+  "peak_v_ekf": 0.1891,
+  "docking_max_abs_w_rad_s": 0.1638,
+  "icp": {
+    "scan_count": 124,
+    "accepted_steps": 123,
+    "rejected_steps": 0,
+    "direct_accepted": true,
+    "x_m": 1.2127,
+    "y_m": 0.05739,
+    "dist_m": 1.21405,
+    "yaw_deg": 2.516,
+    "endpoint_err_vs_120_mm": 58.78,
+    "lateral_rms_mm": 36.68,
+    "max_lateral_mm": 58.35
+  }
+}

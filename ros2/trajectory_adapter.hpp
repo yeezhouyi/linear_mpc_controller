@@ -23,6 +23,10 @@ struct AdapterParams
   // the completion rule v <= omega_max/|kappa| is what makes the reference
   // trackable, and the same constant guards the QP input.
   double omega_max = 2.0;   // rad/s
+  // Optional trapezoidal accel/decel profile smoothing (0.0 disables so legacy
+  // adapter_speed_parity stays bit-exact).
+  double a_dec = 0.0;       // m/s^2
+  double v_end = 0.0;       // m/s
 };
 
 /// Convert a Path into TrackPoints, completing yaw/kappa/v/s deterministically.

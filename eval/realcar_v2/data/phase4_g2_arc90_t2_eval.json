@@ -1,0 +1,33 @@
+{
+  "scan_count": 116,
+  "accepted_steps": 115,
+  "rejected_steps": 0,
+  "ref_accepted_end": true,
+  "icp_final_seq_base_m_m_deg": [
+    0.4101,
+    -0.465,
+    -88.187
+  ],
+  "icp_final_ref_base_m_m_deg": [
+    0.408,
+    -0.4848,
+    -89.931
+  ],
+  "icp_vs_target_end_err_mm": 54.51,
+  "icp_vs_target_yaw_err_deg": 0.069,
+  "imu_cal_integ_deg": -89.893,
+  "ekf_pose_dyaw_deg": -89.756,
+  "raw_odom_dyaw_deg": -89.269,
+  "ekf_vs_imu_diff_deg": 0.137,
+  "ekf_vs_icp_yaw_diff_deg": 0.175,
+  "icp_moving_crosstrack_rmse_mm": 27.73,
+  "icp_moving_crosstrack_max_mm": 43.34,
+  "ekf_moving_crosstrack_rmse_mm": 0.63,
+  "ekf_moving_crosstrack_max_mm": 1.17,
+  "mid_arc_min_v_nav": 0.129,
+  "mid_arc_mean_v_nav": 0.1609,
+  "mid_arc_mean_w_nav": -0.3492,
+  "peak_v_nav_mps": 0.1793,
+  "peak_w_nav_radps": 0.3798,
+  "active_duration_s": 5.4
+}

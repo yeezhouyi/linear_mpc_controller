@@ -41,6 +41,9 @@
 #include "rclcpp/rclcpp.hpp"
 #include "tf2_ros/buffer.h"
 
+#include "linear_mpc_controller/control/delay_predictor.hpp"
+#include "linear_mpc_controller/control/terminal_docking.hpp"
+#include "linear_mpc_controller/control/yaw_dob.hpp"
 #include "linear_mpc_controller/mpc/linear_mpc.hpp"
 #include "linear_mpc_controller/safety/qp_fail_monitor.hpp"
 #include "linear_mpc_controller/safety/reacquire_command.hpp"
@@ -112,6 +115,22 @@ protected:
   long long cycle_diag_ = 0;
   double last_cmd_v_ = 0.0;
   double last_cmd_w_ = 0.0;
+
+  bool enable_delay_compensation_ = false;
+  bool enable_yaw_dob_ = false;
+  bool enable_terminal_docking_ = false;
+  double adapter_v_default_ = 0.5;
+  double adapter_curve_speed_ = 0.6;
+  double adapter_a_dec_ = 0.0;
+  double adapter_v_end_ = 0.0;
+
+  double goal_x_ = 0.0;
+  double goal_y_ = 0.0;
+  double goal_yaw_ = 0.0;
+
+  KinematicDelayPredictor delay_predictor_;
+  YawDisturbanceObserver yaw_dob_;
+  TerminalDockingController terminal_docking_;
 };
 
 }  // namespace linear_mpc_controller

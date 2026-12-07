@@ -33,6 +33,9 @@ add_library(linear_mpc_core
   src/mpc/fallback_policy.cpp
   src/mpc/qp_problem.cpp
   src/mpc/linear_mpc.cpp
+  src/control/delay_predictor.cpp
+  src/control/yaw_dob.cpp
+  src/control/terminal_docking.cpp
 )
 # B6B: a static core linked into a SHARED pluginlib needs PIC, otherwise the
 # linker fails with "relocation R_X86_64_PC32 ... recompile with -fPIC".
@@ -121,7 +124,16 @@ if(BUILD_TESTING)
     add_executable(test_reacquire_behavior test/test_reacquire_behavior.cpp)
     target_link_libraries(test_reacquire_behavior PRIVATE linear_mpc_core)
     add_test(NAME reacquire_behavior COMMAND test_reacquire_behavior)
+    add_executable(v2_ablation_sim tools/v2_ablation_sim.cpp)
+    target_link_libraries(v2_ablation_sim PRIVATE linear_mpc_core)
   endif()
+  add_executable(test_firmware_v2 firmware/leap_e8_v2/tests/test_firmware_v2.cpp)
+  target_include_directories(test_firmware_v2 PRIVATE firmware/leap_e8_v2/include)
+  add_test(NAME firmware_v2_math COMMAND test_firmware_v2)
+
+  add_executable(test_v2_control_modules test/test_v2_control_modules.cpp)
+  target_link_libraries(test_v2_control_modules PRIVATE linear_mpc_core)
+  add_test(NAME v2_control_modules COMMAND test_v2_control_modules)
 endif()
 
 # ---- ROS2 nodes (only under colcon/ament) ----
@@ -130,6 +142,7 @@ if(ament_cmake_FOUND)
   find_package(rclcpp REQUIRED)
   find_package(rclcpp_lifecycle REQUIRED)
   find_package(std_msgs REQUIRED)
+  find_package(sensor_msgs REQUIRED)
   find_package(nav_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
 
@@ -155,6 +168,14 @@ if(ament_cmake_FOUND)
   target_include_directories(velocity_arbiter_node PRIVATE include ros2)
   ament_target_dependencies(velocity_arbiter_node rclcpp geometry_msgs)
   install(TARGETS velocity_arbiter_node DESTINATION lib/${PROJECT_NAME})
+
+  add_executable(imu_bias_node ros2/imu_bias_node.cpp)
+  ament_target_dependencies(imu_bias_node rclcpp sensor_msgs)
+  install(TARGETS imu_bias_node DESTINATION lib/${PROJECT_NAME})
+
+  add_executable(safety_mux_node ros2/safety_mux_node.cpp)
+  ament_target_dependencies(safety_mux_node rclcpp geometry_msgs nav_msgs sensor_msgs)
+  install(TARGETS safety_mux_node DESTINATION lib/${PROJECT_NAME})
 
   # ---- B6B: Nav2 controller_server plugin -----------------------------
   find_package(nav2_core REQUIRED)

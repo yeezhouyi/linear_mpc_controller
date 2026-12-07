@@ -1,0 +1,35 @@
+{
+  "patrol_total_plan_len_m": 4.638,
+  "patrol_total_elapsed_s": 44.63,
+  "patrol_icp_scans": 506,
+  "patrol_icp_accepted": 505,
+  "patrol_icp_rejected": 0,
+  "patrol_icp_ref_end_ok": true,
+  "patrol_icp_final_seq_base": [
+    -0.2662,
+    0.0825,
+    5.611
+  ],
+  "patrol_icp_final_ref_base": [
+    -0.2943,
+    0.0009,
+    0.195
+  ],
+  "patrol_slam_net_rel_base": [
+    -0.2714,
+    -0.0118,
+    -0.064
+  ],
+  "patrol_ekf_net_rel_base": [
+    -0.2886,
+    0.0418,
+    2.437
+  ],
+  "patrol_raw_odom_net_rel_base": [
+    -0.2941,
+    0.1548,
+    9.8
+  ],
+  "slam_vs_icp_closure_err_mm": 26.18,
+  "slam_vs_icp_closure_yaw_deg": 0.259
+}

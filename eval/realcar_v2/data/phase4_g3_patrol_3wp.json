@@ -1,0 +1,143 @@
+{
+  "absolute": true,
+  "all_succeeded": true,
+  "slam_mission_start": [
+    1.1978,
+    -0.0014,
+    0.396
+  ],
+  "waypoints": [
+    {
+      "wp": 1,
+      "goal_map": [
+        0.35,
+        0.25,
+        180.0
+      ],
+      "plan_pts": 26,
+      "plan_len_m": 1.786,
+      "status": "SUCCEEDED",
+      "elapsed_s": 17.86,
+      "slam_start_map": [
+        1.1978,
+        -0.0014,
+        0.396
+      ],
+      "slam_end_map": [
+        0.3412,
+        0.2095,
+        179.555
+      ],
+      "ekf_start": [
+        1.1979,
+        -0.0188,
+        0.595
+      ],
+      "ekf_end": [
+        0.4216,
+        0.1733,
+        -179.246
+      ],
+      "raw_odom_start": [
+        2.3836,
+        -0.0162,
+        4.293
+      ],
+      "raw_odom_end": [
+        1.6102,
+        0.0702,
+        -173.738
+      ],
+      "slam_endpoint_err_mm": 41.44,
+      "slam_yaw_err_deg": 0.445
+    },
+    {
+      "wp": 2,
+      "goal_map": [
+        -0.35,
+        -0.2,
+        0.0
+      ],
+      "plan_pts": 23,
+      "plan_len_m": 1.586,
+      "status": "SUCCEEDED",
+      "elapsed_s": 16.61,
+      "slam_start_map": [
+        0.3412,
+        0.2095,
+        179.555
+      ],
+      "slam_end_map": [
+        -0.319,
+        -0.2054,
+        0.248
+      ],
+      "ekf_start": [
+        0.4216,
+        0.1733,
+        -179.246
+      ],
+      "ekf_end": [
+        -0.2604,
+        -0.2297,
+        4.347
+      ],
+      "raw_odom_start": [
+        1.6102,
+        0.0702,
+        -173.738
+      ],
+      "raw_odom_end": [
+        0.9997,
+        -0.3956,
+        15.857
+      ],
+      "slam_endpoint_err_mm": 31.51,
+      "slam_yaw_err_deg": 0.248
+    },
+    {
+      "wp": 3,
+      "goal_map": [
+        0.9,
+        0.0,
+        0.0
+      ],
+      "plan_pts": 18,
+      "plan_len_m": 1.266,
+      "status": "SUCCEEDED",
+      "elapsed_s": 10.16,
+      "slam_start_map": [
+        -0.319,
+        -0.2054,
+        0.248
+      ],
+      "slam_end_map": [
+        0.9265,
+        -0.0151,
+        0.332
+      ],
+      "ekf_start": [
+        -0.2604,
+        -0.2297,
+        4.347
+      ],
+      "ekf_end": [
+        0.9089,
+        0.02,
+        3.032
+      ],
+      "raw_odom_start": [
+        0.9997,
+        -0.3956,
+        15.857
+      ],
+      "raw_odom_end": [
+        2.0787,
+        0.1161,
+        14.093
+      ],
+      "slam_endpoint_err_mm": 30.5,
+      "slam_yaw_err_deg": 0.332
+    }
+  ]
+}
