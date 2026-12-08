@@ -4,7 +4,7 @@
 
 面向差速移动机器人的 **C++17 持久化 OSQP 线性时变 MPC 局部规控器**（ROS 2 / Nav2 控制器插件 + Python 参考核心双实现）。项目覆盖从运动学建模、投影接受门/重捕获、延迟补偿、角速度扰动观测器（Yaw DOB）、两段式末端停靠（Terminal Docking）到 **`local_costmap` 实时 $L_1+L_2$ 软走廊动态绕障**的完整链路，并已在真实差速小车（LEAP_ROS：ESP32-S3 + 霍尔编码器 + 6-DoF IMU + 360° 2D LiDAR，ROS 2 Humble + EKF + `slam_toolbox` + Nav2）上完成 **Group 1–5 闭环实车验收**，全部实车指标由 2D LiDAR Point-to-Line ICP 真值（0 拒识帧）与物理尺测量交叉核验。
 
-- **实时求解性能**：持久化 CSC 稀疏模板热更新 OSQP（首拍 1 次 `osqp_setup()`，后续零堆分配热更新），在 WSL2 与 4 核 Humble VM 上实测稳态求解中位数 **`p50 = 249–359 us`**（20 Hz / 50 ms 控制周期内占比 `< 1%`）。
+- **实时求解性能**：OSQP 求解器持久化热更新（固定 CSC 稀疏模板，首拍 1 次 `osqp_setup()`，后续零 workspace 重分配），在 WSL2 与 4 核 Humble VM 上实测稳态求解中位数 **`p50 = 249–359 us`**（20 Hz / 50 ms 控制周期内占比 `< 1%`）。
 - **端到端验证体系**：`21/21` CTest 跨语言/行为回归测试 + `4/4` Python 评估单测 + `v2_ablation_sim` 物理闭环门禁 + 实车 Group 1–5 真值实验（完整报告见 [`eval/realcar_v2/REALCAR_V2_REPORT.md`](eval/realcar_v2/REALCAR_V2_REPORT.md)）。
 
 ---
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 核心算法与工程贡献
 
-- **持久化零堆分配热更新 OSQP 与步长解耦软走廊 QP**：固定 CSC 稀疏结构模板确保直道（$\kappa=0$）与弯道（$\kappa\neq 0$）切换零重分配；支持 `Ts = 0.10 s / cmd_dt = 0.05 s / N = 25` 步长解耦前瞻；采用跨步 3 步包络池化配点施加 $L_1+L_2$ 软走廊约束，关闭走廊时与原始 `2N` 变量 / `8N` 约束逐比特兼容。
+- **OSQP 求解器持久化热更新与步长解耦软走廊 QP**：固定 CSC 稀疏结构模板确保直道（$\kappa=0$）与弯道（$\kappa\neq 0$）切换免去重复 `osqp_setup()`；支持 `Ts = 0.10 s / cmd_dt = 0.05 s / N = 25` 步长解耦前瞻；采用跨步 3 步包络池化配点施加 $L_1+L_2$ 软走廊约束，关闭走廊时与原始 `2N` 变量 / `8N` 约束逐比特兼容。
 - **全截面连通自由区间 + 同伦迟滞走廊提取器**：含车体前后纵向包络（`±r_lon`）与 `8 cm` 选边迟滞奖励，解决正中障碍箱前 $d=0$ 锁死、左右跳变及车尾提前回切擦碰箱角问题，10 Hz 发布 `/corridor_markers` 供 RViz 实时观测。
 - **实车动力学补偿与系统辨识**：固件 V2.1 统一 REP-103 与 `50 Hz` 稳态遥测；标定轮径/轮距与执行器滞后，串联 `KinematicDelayPredictor`、`YawDisturbanceObserver` 与两段式 `TerminalDocking`，将实车 S 弯终点误差从 `909.76 mm` 降至 `10.87 mm`。
 - **折返路径投影门、重捕获状态机与跨语言一致性**：`NORMAL → SEEKING → PROBATION → NORMAL` 统一策略模块与 `projection_parity`、`controller_parity`、`qp_golden` 等 `21/21` CTest 逐记录核对。
@@ -97,11 +97,9 @@ flowchart LR
 
 ---
 
-## Build and OSQP reproducibility
+## 构建、测试与实车复现
 
-Release build with the C++ solver enabled. This is the configuration every
-Group 1-5 real-car number in `eval/realcar_v2/REALCAR_V2_REPORT.md` was produced
-with:
+开启 C++ OSQP 求解器的标准 Release 构建命令（`eval/realcar_v2/REALCAR_V2_REPORT.md` 中 Group 1–5 全部实车数据均基于该配置）：
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -111,58 +109,38 @@ colcon build --packages-select linear_mpc_controller --cmake-args \
   -Dosqp_DIR=/path/to/osqp_install/lib/cmake/osqp
 ```
 
-- `Release` matters. A Debug build of the Eigen/OSQP path is 5-10x slower and the
-  timing figures become meaningless.
-- If your workspace contains extra git worktrees (e.g. `worktrees/linear_mpc_t07`),
-  pass `--base-paths src` to `colcon build` to avoid duplicate-package errors.
-- `-Dosqp_DIR` is only needed when the ROS vendor package is absent. With
-  `ros-$ROS_DISTRO-osqp-vendor` installed, `find_package(osqp)` resolves it and the
-  flag can be dropped. `CMakeLists.txt` now fails with an actionable message when
-  neither is available.
-- The C++ backend needs the OSQP **0.6.x** classic C API (`osqp_setup`,
-  `osqp_solve`, `info->status_val`). OSQP 1.x is not API compatible.
+- **必须开启 `Release`**：Debug 模式下 Eigen / OSQP 路径会慢 5–10 倍，所有实时耗时指标均会失真。
+- **多 worktree 提示**：若工作空间内存在额外 git worktree（如 `worktrees/linear_mpc_t07`），执行 `colcon build` 时需加上 `--base-paths src` 避免同名包冲突。
+- **OSQP 依赖说明**：若系统已安装 `ros-$ROS_DISTRO-osqp-vendor`，`find_package(osqp)` 会自动解析，可省略 `-Dosqp_DIR`；C++ 后端依赖 **OSQP 0.6.x** 经典 C API（`osqp_setup`、`osqp_solve`、`info->status_val`），不兼容 OSQP 1.x。缺失时 `CMakeLists.txt` 会输出可执行的三选一修复指引。
 
-Tests:
+### 回归测试与物理门禁
 
 ```bash
-ctest --test-dir build/linear_mpc_controller --output-on-failure   # 21 tests
-./build/linear_mpc_controller/v2_ablation_sim                      # A0-A3 + Group 5 gate
-python3 -m pytest eval/test_eval_tools.py -q                       # 4 tests
+ctest --test-dir build/linear_mpc_controller --output-on-failure   # 21 项 CTest 回归
+./build/linear_mpc_controller/v2_ablation_sim                      # A0-A3 + Group 5 物理与计时门禁
+python3 -m pytest eval/test_eval_tools.py -q                       # 4 项 ICP / 辨识工具单测
 ```
 
-- `controller_parity` needs the Python `osqp` package
-  (`pip install "osqp>=1,<2"`). It cross-checks the C++ solver against the Python
-  `OsqpQp`. Without it the test fails with `No module named 'osqp'`, which is an
-  environment issue, not a code regression.
-- `v2_ablation_sim` prints cold start and steady-state p50/p95/p99. The realtime
-  gate is two-sided and deliberately machine-robust:
-  **steady-state p50 < 500 us** (the regression detector, since the median barely
-  moves between machines) and **steady-state p95 < 1500 us** (a loose sanity
-  bound on the tail). The cold-start cycle (the single `osqp_setup()`) and p99 are
-  informational only. Measured spread with roughly 190 samples: p50 stays inside
-  249-359 us across desktop WSL2 and a 4-core VM, while p95 ranges
-  858-1067 us and p99 ranges 873-1640 us purely from OS scheduling.
+- `controller_parity` 依赖 Python `osqp` 包（`pip install "osqp>=1,<2"`）与 C++ 求解器交叉核对；缺失时报 `No module named 'osqp'` 属环境缺包，非代码回归。
+- `v2_ablation_sim` 将首拍冷启动（`osqp_setup()`）与稳态热更新分离统计，门禁采用跨机器稳定的双阈值：**稳态 `p50 < 500 us`**（回归探测主判）+ **稳态 `p95 < 1500 us`**（尾部兜底），`cold` 与 `p99` 仅作信息输出；在共享云端 CI 中可传 `--ci-mode` 仅校验确定性物理与求解不变量。实测约 190 拍稳态分布：WSL2 与 4 核 VM 下 `p50 = 249–359 us`、`p95 = 858–1067 us`、`p99 = 873–1640 us`。
 
-ROS-free Python quick reproduction:
+### 无 ROS Python 快速复现
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest mpc_core trajectory_tools benchmark_tools test -q
+python -m pytest mpc_core trajectory_tools benchmark_tools test eval/test_eval_tools.py -q
 ```
 
-Real-car launch:
+### 实车启动命令
 
 ```bash
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888   # the car joins over Wi-Fi UDP
+ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888   # 小车经 Wi-Fi UDP 接入
 ros2 launch linear_mpc_controller leap_realcar_v2_slam_nav2.launch.py
 ```
 
-Restart the stack before each run: `controller_server`'s tf2 buffer freezes after
-roughly 7-8 minutes of uptime, after which every `FollowPath` aborts with a stale
-robot pose TF. Details and the second launch pitfall are in
-`eval/realcar_v2/REALCAR_V2_REPORT.md`.
+> 每次实车测试前建议重启导航栈：`controller_server` 的 tf2 缓冲区在运行约 7–8 分钟后存在冻结现象（导致 `FollowPath` 报 stale robot pose TF），详见 `eval/realcar_v2/REALCAR_V2_REPORT.md`。
 
 ---
 
@@ -212,4 +190,4 @@ results/                   历史离线基准、Gazebo 冒烟测试与归档证�
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)

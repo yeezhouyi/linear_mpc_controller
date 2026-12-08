@@ -185,7 +185,7 @@ def main():
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--allow-on-path-obstacle', action='store_true')
     parser.add_argument('--timeout', type=float, default=18.0)
-    parser.add_argument('--out', default='/home/yee/leap_v2_diag/last_follow_path.json')
+    parser.add_argument('--out', default='/tmp/last_follow_path.json')
     args = parser.parse_args()
 
     rclpy.init()

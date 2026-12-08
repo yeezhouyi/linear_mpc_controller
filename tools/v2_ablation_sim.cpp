@@ -597,8 +597,15 @@ const char * tierName(Tier t)
 
 }  // namespace
 
-int main()
+int main(int argc, char ** argv)
 {
+  bool ci_mode = false;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--ci-mode") {
+      ci_mode = true;
+    }
+  }
+
   const std::vector<std::string> paths = {"straight_1_2m", "arc_90deg_r045", "s_curve_1_4m"};
   const std::vector<Tier> tiers = {
     Tier::kA0Legacy, Tier::kA1Calibrated, Tier::kA2DelayDock, Tier::kA3FullDob};
@@ -621,7 +628,7 @@ int main()
                 << std::setprecision(1) << m.qp_p99_us << " |\n";
     }
     if (a3.endpoint_mm >= 6.0 || a3.heading_deg >= 1.5 || a3.lat_rms_mm >= 10.0 ||
-        a3.qp_p99_us >= 1000.0 || a3.endpoint_mm >= a0.endpoint_mm ||
+        (!ci_mode && a3.qp_p99_us >= 1000.0) || a3.endpoint_mm >= a0.endpoint_mm ||
         a3.endpoint_mm >= a2.endpoint_mm)
     {
       all_gates_pass = false;
@@ -641,14 +648,15 @@ int main()
             << cg.guarded_qp.steady_p99_us << " |\n";
   std::cout << "G5 steady-state QP samples: " << cg.guarded_qp.steady_samples << "\n";
 
+  const bool timing_fail =
+    !ci_mode && (cg.guarded_qp.steady_p50_us >= 500.0 || cg.guarded_qp.steady_p95_us >= 1500.0);
   if (!cg.unguarded_collided ||
       cg.guarded_min_clearance_mm < 40.0 ||
       cg.guarded_endpoint_mm >= 20.0 ||
       cg.guarded_heading_deg >= 2.0 ||
       cg.setup_count != 1 ||
       cg.hot_update_count < 30 ||
-      cg.guarded_qp.steady_p50_us >= 500.0 ||
-      cg.guarded_qp.steady_p95_us >= 1500.0)
+      timing_fail)
   {
     std::cerr << "FAIL: G5 corridor box-bypass gate not met (steady-state p50 < 500 us, p95 < 1500 us; cold start and p99 are informational)\n";
     all_gates_pass = false;
@@ -658,6 +666,6 @@ int main()
     std::cerr << "FAIL: A3 V2 gates not met.\n";
     return 1;
   }
-  std::cout << "\nv2_ablation_sim: ALL V2 GATES PASSED.\n";
+  std::cout << "\nv2_ablation_sim: ALL V2 GATES PASSED" << (ci_mode ? " (ci-mode)" : "") << ".\n";
   return 0;
 }
