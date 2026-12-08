@@ -50,6 +50,19 @@
 | `A2` | `+Delay + TerminalDocking` | `SUCCEEDED` (`10.28 s`) | `25.05 mm` | **`0.015 deg`** | `11.17 mm` | `9.23 mm` / `6.48 mm` |
 | **`A3`** | **Full V2 (`+Delay + Yaw DOB + Docking`)** | **`SUCCEEDED` (`9.94 s`)** | **`10.87 mm` (83.7x vs A0)** | `0.942 deg` | `13.81 mm` | **`7.46 mm` / `3.24 mm`** |
 
+### Group 5: Real-Car On-Path Box Bypass (C++17 OSQP Soft Corridor, `L=1.20 m`, box on the path centreline)
+
+- The global reference is deliberately sent **straight through the physical box** (`--allow-on-path-obstacle`), so avoidance is 100% local `LinearMpcNav2Controller` corridor QP and the global planner is out of the loop.
+- Box envelope auto-calibrated from the first `/scan` cluster: `x=[0.8105, 0.8284] m`, `y=[-0.0871, +0.0996] m` (14 LiDAR points) -> `17.1 cm` wide, centred on the path.
+- `local_costmap` marks the box as a lethal bar (`100` published, 1 cell deep in `x`, 5 cells wide in `y` at `0.05 m/pix`); the controller reported `FollowPath configured: Ts=0.100 cmd_dt=0.050 N=25 v_max=0.22 omega_max=1.00 corridor=1`.
+- **Result**: `SUCCEEDED` in **`15.89 s`**; 2D LiDAR ICP ground truth (**`232/232` accepted steps, 0 rejected**) shows a **`233.1 mm`** maximum lateral detour, and a **minimum chassis-to-box clearance of `+34.88 mm`** — positive at every sample, i.e. no contact. ICP endpoint `(1.1984 m, 0.0516 m, 5.132 deg)`; EKF endpoint error **`23.36 mm / 1.356 deg`**.
+- Baseline comparison: the same `1.20 m` straight path with no obstacle completes in `9.61-9.90 s` (Group 1), so the bypass cost **+61%** travel time from the extra lateral arc and return.
+- Sim vs real: the simulator reports `79.43 mm` clearance for the same scenario; the real car achieved `34.88 mm`, i.e. the real corridor uses roughly half the simulated margin. Still collision-free, but this is the tightest Group 5 number so far.
+- Artifacts: `plots/fig5_group5_corridor_avoidance.png`, `data/phase4_g5_corridor_run.json`, `data/phase4_g5_corridor_eval.json`.
+- **Open issue — heading deviation on the return leg.** The operator observed a visible yaw deviation during the bypass, and the data agrees: ICP endpoint yaw error is `5.132 deg` and the trajectory shows a small hook at `x ~ 1.17 m` before settling on the goal. EKF reports only `1.356 deg`, so approximately `3.8 deg` of the disagreement is ICP drift accumulated over `232` frames rather than pure control error, but neither number is as clean as Group 1 (`0.067 deg`) or Group 4 `A3` (`0.942 deg`). Suspects to check, in order: lateral-offset reference slope feeding `e_psi_ref = arctan(d e_y_ref / d s)` during the return-to-centreline segment; the corridor ramp slope `0.45`; and whether the terminal docking handover fires while the car is still converging laterally. Not yet investigated.
+
+> **Operational note (cost us two failed runs).** `controller_server`'s tf2 buffer freezes after roughly `7-8 min` of stack uptime; every `FollowPath` then aborts with `B6B: stale robot pose TF (>49 s)` followed by `Controller patience exceeded`, even though `/tf` and `/odometry/filtered` are still healthy elsewhere. This is the same class of issue as the documented `tf2_ros` ABBA deadlock. **Restart the stack and run within the first two minutes.** Also: killing the stack with `pkill -f '<node patterns>'` leaves the parent `ros2 launch` alive, and the next launch then collides on node names (`No transition matching 1 found for current state cleaningup`) — kill `ros2 launch` too.
+
 ## 4. Launch Commands (ROS 2 Humble VM)
 
 ```bash

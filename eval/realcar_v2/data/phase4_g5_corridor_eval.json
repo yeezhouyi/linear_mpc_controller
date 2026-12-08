@@ -1,0 +1,25 @@
+{
+  "status": "SUCCEEDED",
+  "elapsed_s": 15.89,
+  "length_m": 1.2,
+  "obstacle_bbox_body_m": [
+    0.8105,
+    0.8284,
+    -0.0871,
+    0.0996
+  ],
+  "obstacle_lidar_pts": 14,
+  "icp_scans": 233,
+  "icp_rejected": 0,
+  "icp_end_xy_deg": [
+    1.1984,
+    0.0516,
+    5.132
+  ],
+  "icp_end_err_mm": 51.58,
+  "icp_yaw_err_deg": 5.132,
+  "icp_max_lateral_detour_mm": 233.13,
+  "icp_min_chassis_to_box_clearance_mm": 34.88,
+  "ekf_end_err_mm": 23.36,
+  "ekf_yaw_err_deg": 1.356
+}
