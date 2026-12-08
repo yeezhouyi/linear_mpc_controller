@@ -41,18 +41,55 @@ controller_server:
       plugin: "linear_mpc_controller::LinearMpcNav2Controller"
       odom_frame_id: "odom"
       Ts: 0.05
+      cmd_dt: 0.0
       N: 25
       v_max: 0.5
       v_min: 0.0
       omega_max: 2.0
       a_max: 1.0
+      alpha_max: 2.0
+      Q_diag: [60.0, 10.0, 2.0, 1.0]
+      Q_F_diag: [120.0, 20.0, 4.0, 2.0]
+      S_diag: [0.5, 0.5]
       qp_max_iter: 1500
+      qp_abs_tol: 1.0e-6
+      qp_rel_tol: 1.0e-5
       # Terminal-stop margin: without it the tracker overshot the plan end
       # by 13.37 m on a 2.36 m arc (recorded in the B6B spec).
       terminal_stop_margin: 0.20
       qp_fail_max: 3
       ambiguous_max: 5
       tf_tolerance: 0.2
+      adapter_v_default: 0.5
+      adapter_curve_speed: 0.6
+      adapter_a_dec: 0.0
+      adapter_v_end: 0.0
+      # V2/V2.1 real-car modules disabled by default in the B6B sandbox.
+      enable_delay_compensation: false
+      control_delay_s: 0.05
+      tau_v_s: 0.08
+      tau_omega_s: 0.08
+      enable_yaw_dob: false
+      dob_cutoff_hz: 2.0
+      dob_max_disturbance_rad_s: 0.45
+      enable_terminal_docking: false
+      dock_enter_dist_m: 0.10
+      dock_pos_tol_m: 0.015
+      dock_yaw_tol_rad: 0.035
+      dock_v_min_crawl: 0.055
+      dock_omega_min_align: 0.32
+      dock_v_max: 0.12
+      dock_omega_max: 0.8
+      enable_corridor_constraints: false
+      corridor_half_width_m: 0.75
+      corridor_scan_step_m: 0.025
+      corridor_robot_radius_m: 0.11
+      corridor_safety_margin_m: 0.07
+      corridor_comfort_margin_m: 0.06
+      corridor_ramp_slope: 0.45
+      corridor_hysteresis_bonus_m: 0.08
+      corridor_slack_l1: 120.0
+      corridor_slack_l2: 400.0
 
 # in-process Costmap2DROS owned by the controller_server; no layers needed
 # (this plugin is a trajectory tracker -- scope comment in the header).
