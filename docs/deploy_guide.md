@@ -44,7 +44,7 @@ bash scripts/sync_wsl_windows.sh all   # git push main + 镜像交接件到 Wind
 
 ## C++ / OSQP 构建与实车复现
 
-完整的 Release 构建参数（`-Dosqp_DIR` / `osqp-vendor` 回退）、CTest / `v2_ablation_sim` 计时门禁说明与实车启动命令，统一维护在根目录 [`README.md` — Build and OSQP reproducibility](../README.md#build-and-osqp-reproducibility)，避免双份文档分叉。
+完整的 Release 构建参数（`-Dosqp_DIR` / `osqp-vendor` 回退）、CTest / `v2_ablation_sim` 计时门禁说明与实车启动命令，统一维护在根目录 [`README.md` — 构建、测试与实车复现](../README.md#构建测试与实车复现)，避免双份文档分叉。
 
 WSL2 工作空间补充注意：
 - 本机若存在 `worktrees/linear_mpc_t07` 等额外 git worktree，在 `~/ros2_ws` 下执行 `colcon build` 时务必加上 `--base-paths src`，避免同名包冲突；
