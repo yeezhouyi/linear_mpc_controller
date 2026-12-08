@@ -1,15 +1,14 @@
-// Condensed QP problem builder + solver interface (U3).
+// Condensed QP problem builder + solver interface (U3 + V2.1 corridor soft constraints).
 //
-// Mirrors the verified Python builder in mpc_core/mpc.py: dense condensed QP
-// over the stacked input sequence with v / omega / accel hard constraints.
-//
-// Solver: default backend is OSQP (plan KTD12).  This file compiles without
-// OSQP when LINEAR_MPC_HAVE_OSQP is not defined -- an UnavailableSolver is
-// used so model/fallback tests still build; the OSQP-backed solver is wired
-// in the WSL2/ros2 build (see CMakeLists).
+// Mirrors the verified Python builder in mpc_core/mpc.py when corridor bounds
+// are empty (2N variables, 8N rows), and extends cleanly to 3N variables
+// ([u_0..u_{N-1}, eps_0..eps_{N-1}]) with L1+L2 exact-penalty lateral corridor
+// soft constraints when corridor bounds are supplied.
 #ifndef LINEAR_MPC_CONTROLLER__MPC__QP_PROBLEM_HPP_
 #define LINEAR_MPC_CONTROLLER__MPC__QP_PROBLEM_HPP_
 
+#include <cstddef>
+#include <cstdint>
 #include <Eigen/Dense>
 #include <memory>
 #include <vector>
@@ -18,6 +17,14 @@
 
 namespace linear_mpc_controller
 {
+
+/// Lateral Frenet corridor bounds at predicted step k+1 (left-positive, metres).
+struct CorridorStepBound
+{
+  double ey_min = -1e20;   // right safe boundary (m)
+  double ey_max =  1e20;   // left safe boundary  (m)
+  double ey_ref =  0.0;    // shifted safe lateral reference centerline (m)
+};
 
 struct MpcParams
 {
@@ -52,13 +59,17 @@ struct MpcParams
   // Offline core tests leave the deadline disabled; the ROS node loads the
   // explicit 10 ms runtime budget from its parameter YAML.
   double qp_timeout_s = 0.0;
+  // ---- V2.1 decoupled outer control period & L1+L2 corridor slack -----
+  double cmd_dt = 0.0;                // >0 decouples outer control dt from Ts
+  double corridor_slack_l1 = 120.0;   // exact-penalty L1 weight w1 * eps_k
+  double corridor_slack_l2 = 400.0;  // quadratic L2 weight 0.5 * w2 * eps_k^2
 };
 
 struct QpSolution
 {
   enum class Status { kSolved, kApproximate, kTimeout, kFailed };
   Status status = Status::kFailed;
-  Eigen::VectorXd u;         // stacked input sequence (2N)
+  Eigen::VectorXd u;         // stacked decision sequence (2N, or 3N with corridor slacks)
   int iterations = 0;
   double pri_res = 0.0, dua_res = 0.0;
   double objective = 0.0;
@@ -69,35 +80,62 @@ struct QpSolution
 class QpSolver
 {
 public:
+  using SparsityMask = Eigen::Matrix<uint8_t, Eigen::Dynamic, Eigen::Dynamic>;
+
   virtual ~QpSolver() = default;
   /// Solve min 0.5 z'Hz + q'z  s.t.  l <= Cz <= u (dense).
   virtual QpSolution solve(const Eigen::MatrixXd & H, const Eigen::VectorXd & q,
     const Eigen::MatrixXd & C, const Eigen::VectorXd & l, const Eigen::VectorXd & u,
     const Eigen::VectorXd & warm_start) = 0;
+
+  /// Fixed-sparsity hot-updatable solve: retains structural zeros where mask != 0
+  /// so persistent OSQP workspaces can call osqp_update_P_A without re-setup.
+  virtual QpSolution solveWithMask(const Eigen::MatrixXd & H, const Eigen::VectorXd & q,
+    const Eigen::MatrixXd & C, const Eigen::VectorXd & l, const Eigen::VectorXd & u,
+    const Eigen::VectorXd & warm_start,
+    const SparsityMask & h_mask, const SparsityMask & c_mask)
+  {
+    (void)h_mask;
+    (void)c_mask;
+    return solve(H, q, C, l, u, warm_start);
+  }
+
+  virtual std::size_t setupCount() const { return 0; }
+  virtual std::size_t hotUpdateCount() const { return 0; }
 };
 
 /// Returns a solver.  Without OSQP: an UnavailableSolver (all solves FAILED).
-/// With LINEAR_MPC_HAVE_OSQP: the OSQP-backed dense solver.
+/// With LINEAR_MPC_HAVE_OSQP: the OSQP-backed persistent solver.
 std::unique_ptr<QpSolver> makeDefaultSolver(
   int max_iter, double abs_tol, double rel_tol, double timeout_s = 0.0);
 
-/// Condensed QP for one cycle (decision z = [a_0..a_{N-1}, alpha_0..]).
-/// x0 is the current error state; refs are sampled every Ts at the preview arc.
+/// Condensed QP for one cycle.
+/// Without corridor: decision z = [a_0, alpha_0, ..., a_{N-1}, alpha_{N-1}] (2N).
+/// With corridor:    decision z = [a_0, alpha_0, ..., eps_0, ..., eps_{N-1}] (3N).
 class CondensedMpcProblem
 {
 public:
   CondensedMpcProblem(const MpcParams & p, const std::vector<TrackPoint> & traj, double base_arc);
 
-  /// Fill H, q, C, l, u for the current state; returns variable count.
+  /// Legacy 2N build (100% parity with Python reference & golden tests).
   int build(const Eigen::Vector4d & x0, Eigen::MatrixXd & H, Eigen::VectorXd & q,
     Eigen::MatrixXd & C, Eigen::VectorXd & l, Eigen::VectorXd & u) const;
 
+  /// Corridor-aware build: if corridor.size() == N, builds 3N soft-constrained QP
+  /// and optional structural sparsity masks for persistent OSQP hot updates.
+  int build(const Eigen::Vector4d & x0, Eigen::MatrixXd & H, Eigen::VectorXd & q,
+    Eigen::MatrixXd & C, Eigen::VectorXd & l, Eigen::VectorXd & u,
+    const std::vector<CorridorStepBound> & corridor,
+    QpSolver::SparsityMask * h_mask,
+    QpSolver::SparsityMask * c_mask) const;
+
   /// Reference state for step k (0-indexed over predicted states 1..N).
-  Eigen::Vector4d referenceState(int k) const;
+  Eigen::Vector4d referenceState(int k, double ey_ref = 0.0) const;
 
   int variableCount() const { return 2 * params_.N; }
   const std::vector<Eigen::Matrix4d> & A_d() const { return A_d_; }
   const std::vector<Eigen::Matrix<double, 4, 2>> & B_d() const { return B_d_; }
+  const std::vector<TrackPoint> & anchors() const { return anchors_; }
 
 private:
   MpcParams params_;

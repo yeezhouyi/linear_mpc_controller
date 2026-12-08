@@ -27,8 +27,9 @@ controller_server:
     FollowPath:
       plugin: "linear_mpc_controller::LinearMpcNav2Controller"
       odom_frame_id: "odom"
-      Ts: 0.05
-      N: 20
+      Ts: 0.10
+      cmd_dt: 0.05
+      N: 25
       v_min: 0.0
       v_max: 0.22
       omega_max: 1.0
@@ -37,7 +38,9 @@ controller_server:
       Q_diag: [50.0, 12.0, 2.5, 1.5]
       Q_F_diag: [100.0, 24.0, 5.0, 3.0]
       S_diag: [0.3, 0.3]
-      qp_max_iter: 1500
+      qp_max_iter: 200
+      qp_abs_tol: 5.0e-4
+      qp_rel_tol: 5.0e-4
       qp_fail_max: 3
       ambiguous_max: 5
       tf_tolerance: 0.2
@@ -64,6 +67,17 @@ controller_server:
       dock_omega_min_align: 0.48
       dock_v_max: 0.12
       dock_omega_max: 0.8
+
+      enable_corridor_constraints: true
+      corridor_half_width_m: 0.75
+      corridor_scan_step_m: 0.025
+      corridor_robot_radius_m: 0.11
+      corridor_safety_margin_m: 0.07
+      corridor_comfort_margin_m: 0.06
+      corridor_ramp_slope: 0.45
+      corridor_hysteresis_bonus_m: 0.08
+      corridor_slack_l1: 120.0
+      corridor_slack_l2: 400.0
 
 local_costmap:
   local_costmap:

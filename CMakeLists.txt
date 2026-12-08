@@ -36,6 +36,7 @@ add_library(linear_mpc_core
   src/control/delay_predictor.cpp
   src/control/yaw_dob.cpp
   src/control/terminal_docking.cpp
+  src/control/frenet_corridor.cpp
 )
 # B6B: a static core linked into a SHARED pluginlib needs PIC, otherwise the
 # linker fails with "relocation R_X86_64_PC32 ... recompile with -fPIC".
@@ -124,6 +125,9 @@ if(BUILD_TESTING)
     add_executable(test_reacquire_behavior test/test_reacquire_behavior.cpp)
     target_link_libraries(test_reacquire_behavior PRIVATE linear_mpc_core)
     add_test(NAME reacquire_behavior COMMAND test_reacquire_behavior)
+    add_executable(test_frenet_corridor test/test_frenet_corridor.cpp)
+    target_link_libraries(test_frenet_corridor PRIVATE linear_mpc_core)
+    add_test(NAME frenet_corridor COMMAND test_frenet_corridor)
     add_executable(v2_ablation_sim tools/v2_ablation_sim.cpp)
     target_link_libraries(v2_ablation_sim PRIVATE linear_mpc_core)
   endif()
@@ -145,6 +149,7 @@ if(ament_cmake_FOUND)
   find_package(sensor_msgs REQUIRED)
   find_package(nav_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
+  find_package(visualization_msgs REQUIRED)
 
   add_executable(linear_mpc_node ros2/linear_mpc_node.cpp ros2/trajectory_adapter.cpp)
   target_include_directories(linear_mpc_node PRIVATE include ros2)
@@ -191,7 +196,7 @@ if(ament_cmake_FOUND)
   target_include_directories(linear_mpc_nav2_controller PRIVATE include ros2)
   target_link_libraries(linear_mpc_nav2_controller linear_mpc_core)
   ament_target_dependencies(linear_mpc_nav2_controller
-    rclcpp nav2_core nav2_util nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs)
+    rclcpp nav2_core nav2_util nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs visualization_msgs)
   pluginlib_export_plugin_description_file(nav2_core linear_mpc_nav2_controller.xml)
   install(TARGETS linear_mpc_nav2_controller
     LIBRARY DESTINATION lib
