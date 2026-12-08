@@ -183,6 +183,7 @@ def main():
     parser.add_argument('--sign', type=int, choices=(-1, 1), default=1)
     parser.add_argument('--min-clearance', type=float, default=0.28)
     parser.add_argument('--check-only', action='store_true')
+    parser.add_argument('--allow-on-path-obstacle', action='store_true')
     parser.add_argument('--timeout', type=float, default=18.0)
     parser.add_argument('--out', default='/home/yee/leap_v2_diag/last_follow_path.json')
     args = parser.parse_args()
@@ -202,7 +203,38 @@ def main():
         local_pts = build_local_waypoints(args.mode, args.length, args.radius, args.width, args.sign)
         min_approach, min_overall, worst_app, worst_all = compute_swept_clearance(local_pts, node.scan)
         print(f"[CLEARANCE] mode={args.mode} sign={args.sign:+d} pts={len(local_pts)} min_approach={min_approach:.3f}m (req>={args.min_clearance:.3f}m worst={worst_app}) min_overall={min_overall:.3f}m (req>=0.160m worst={worst_all})", flush=True)
-        if min_overall < 0.16 or min_approach < args.min_clearance:
+        obs_bbox = None
+        if args.allow_on_path_obstacle:
+            # Verify immediate start (r < 0.30m) and goal landing zone (|x-L|<0.20, |y|<0.18) are clear,
+            # and record the LiDAR-measured on-path obstacle cluster in body frame.
+            scan = node.scan
+            obs_pts = []
+            for idx, r in enumerate(scan.ranges):
+                if not math.isfinite(r) or r < 0.05 or r > 3.5:
+                    continue
+                ang = scan.angle_min + idx * scan.angle_increment
+                ox = r * math.cos(ang)
+                oy = r * math.sin(ang)
+                if ox > -0.05 and math.hypot(ox, oy) < 0.28:
+                    print(f"[ABORT] Start zone blocked at ({ox:.3f}, {oy:.3f})!", file=sys.stderr, flush=True)
+                    sys.exit(2)
+                if abs(ox - args.length) < 0.20 and abs(oy) < 0.18:
+                    print(f"[ABORT] Goal landing zone blocked at ({ox:.3f}, {oy:.3f})!", file=sys.stderr, flush=True)
+                    sys.exit(2)
+                if 0.32 <= ox <= (args.length - 0.22) and abs(oy) <= 0.25:
+                    obs_pts.append((ox, oy))
+            if obs_pts:
+                obs_bbox = [
+                    round(min(pt[0] for pt in obs_pts), 4),
+                    round(max(pt[0] for pt in obs_pts), 4),
+                    round(min(pt[1] for pt in obs_pts), 4),
+                    round(max(pt[1] for pt in obs_pts), 4),
+                    len(obs_pts),
+                ]
+                print(f"[ON_PATH_OBSTACLE] Detected LiDAR cluster bbox(x0,x1,y0,y1,n)={obs_bbox}", flush=True)
+            else:
+                print("[WARN] --allow-on-path-obstacle set, but no on-path LiDAR points found in [0.32, L-0.22]!", flush=True)
+        elif min_overall < 0.16 or min_approach < args.min_clearance:
             print(f"[ABORT] Swept clearance failed (overall={min_overall:.3f}m, approach={min_approach:.3f}m)! Refusing to send FollowPath goal.", file=sys.stderr, flush=True)
             sys.exit(2)
         if args.check_only:
@@ -275,6 +307,7 @@ def main():
             'raw_odom_rel_body': [round(raw_rel[0], 4), round(raw_rel[1], 4), round(raw_rel[2], 3)],
             'ekf_endpoint_err_mm': round(pos_err_mm, 2),
             'ekf_yaw_err_deg': round(yaw_err_deg, 3),
+            'detected_obstacle_body_bbox': obs_bbox,
             'ref_local_xyyaw': [[round(x, 5), round(y, 5), round(yaw, 5)] for x, y, yaw in local_pts],
         }
         with open(args.out, 'w', encoding='utf-8') as f:

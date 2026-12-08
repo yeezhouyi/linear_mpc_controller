@@ -1,5 +1,6 @@
 #include "linear_mpc_controller/control/delay_predictor.hpp"
 #include "linear_mpc_controller/control/terminal_docking.hpp"
+#include "linear_mpc_controller/control/frenet_corridor.hpp"
 #include "linear_mpc_controller/control/yaw_dob.hpp"
 #include "linear_mpc_controller/model/differential_drive_model.hpp"
 #include "linear_mpc_controller/mpc/linear_mpc.hpp"
@@ -360,6 +361,189 @@ Metrics runEpisode(const std::string & path_kind, Tier tier)
   return m;
 }
 
+
+struct CorridorGateResult
+{
+  bool unguarded_collided = false;
+  double guarded_min_clearance_mm = 0.0;
+  double guarded_endpoint_mm = 0.0;
+  double guarded_heading_deg = 0.0;
+  double guarded_qp_p99_us = 0.0;
+  std::size_t setup_count = 0;
+  std::size_t hot_update_count = 0;
+};
+
+double boxClearanceM(double x, double y, double robot_radius_m)
+{
+  // 20x20 cm box centered at (0.80, 0.00): x in [0.70, 0.90], y in [-0.10, +0.10]
+  const double dx = std::max({0.70 - x, 0.0, x - 0.90});
+  const double dy = std::max({-0.10 - y, 0.0, y - 0.10});
+  return std::hypot(dx, dy) - robot_radius_m;
+}
+
+CorridorGateResult runCorridorBoxBypassGate()
+{
+  // Straight 1.60 m global path driving directly through a 20x20 cm obstacle box
+  std::vector<TrackPoint> traj;
+  const double ds = 0.01;
+  for (int i = 0; i <= 160; ++i) {
+    TrackPoint p;
+    p.s = i * ds;
+    p.x = p.s;
+    p.y = 0.0;
+    p.yaw = 0.0;
+    p.kappa = 0.0;
+    p.v = 0.18;
+    traj.push_back(p);
+  }
+  traj.back().v = 0.05;
+  for (size_t i = traj.size() - 1; i > 0; --i) {
+    const double d = traj[i].s - traj[i - 1].s;
+    traj[i - 1].v = std::min(traj[i - 1].v, std::sqrt(traj[i].v * traj[i].v + 2.0 * 0.25 * d));
+  }
+
+  auto sim_once = [&](bool enable_corridor, double & min_clear_mm,
+                      double & end_mm, double & head_deg, double & p99_us,
+                      std::size_t & setups, std::size_t & hot_updates)
+  {
+    MpcParams mp;
+    mp.Ts = 0.10;
+    mp.cmd_dt = 0.05;
+    mp.N = 25;
+    mp.v_min = 0.0;
+    mp.v_max = 0.22;
+    mp.omega_max = 1.0;
+    mp.a_max = 0.55;
+    mp.alpha_max = 2.0;
+    mp.Q = Eigen::Vector4d(50.0, 12.0, 2.5, 1.5).asDiagonal();
+    mp.Q_F = Eigen::Vector4d(100.0, 24.0, 5.0, 3.0).asDiagonal();
+    mp.S = Eigen::Vector2d(0.3, 0.3).asDiagonal();
+    mp.qp_abs_tol = 5e-4;
+    mp.qp_rel_tol = 5e-4;
+    mp.qp_max_iter = 200;
+    mp.corridor_slack_l1 = 120.0;
+    mp.corridor_slack_l2 = 400.0;
+
+    LinearMpcController mpc(mp, traj);
+    FrenetCorridorParams cp;
+    cp.half_width_m = 0.75;
+    cp.robot_radius_m = 0.11;
+    cp.safety_margin_m = 0.07;
+    cp.comfort_margin_m = 0.06;
+    cp.ramp_slope = 0.45;
+    FrenetCorridorExtractor ext(cp);
+
+    if (enable_corridor) {
+      mpc.setCorridorProvider([&](const std::vector<TrackPoint> & anchors, double ey) {
+        return ext.extract(anchors, ey, [](double x, double y) {
+          if (std::fabs(y) > 0.72) return true;
+          if (x >= 0.70 && x <= 0.90 && std::fabs(y) <= 0.10) return true;
+          return false;
+        });
+      });
+    }
+
+    DelayPredictorParams dp;
+    dp.delay_s = 0.04;
+    dp.tau_v_s = 0.03;
+    dp.tau_omega_s = 0.035;
+    KinematicDelayPredictor delay_pred(dp);
+
+    YawDobParams yp;
+    yp.Ts = 0.05;
+    yp.tau_omega_s = 0.035;
+    yp.cutoff_hz = 2.0;
+    yp.max_disturbance_rad_s = 0.35;
+    YawDisturbanceObserver dob(yp);
+
+    TerminalDockingParams tp;
+    tp.enter_dist_m = 0.08;
+    tp.pos_tol_m = 0.012;
+    tp.yaw_tol_rad = 0.025;
+    tp.v_min_crawl = 0.055;
+    tp.omega_min_align = 0.48;
+    TerminalDockingController dock(tp);
+
+    const double dt = 0.05;
+    double x = 0.0, y = 0.01, yaw = 0.0, v_act = 0.0, w_act = 0.0, last_w_cmd = 0.0;
+    std::deque<std::pair<double, std::pair<double, double>>> q_cmd;
+    std::vector<double> qp_us;
+    min_clear_mm = 1e9;
+
+    for (int step = 0; step < 340; ++step) {
+      const double t = step * dt;
+      min_clear_mm = std::min(min_clear_mm, 1000.0 * boxClearanceM(x, y, 0.11));
+
+      const auto pred = delay_pred.predict(t, x, y, yaw, v_act, w_act);
+      const double dist_goal = std::hypot(1.60 - pred.x, 0.0 - pred.y);
+      const bool at_end = mpc.acceptedArc() >= (1.60 - tp.enter_dist_m);
+      double v_cmd = 0.0, w_nom = 0.0;
+      bool done = false;
+
+      if (dock.isActive() || at_end || (mpc.acceptedArc() >= 1.44 && dist_goal <= tp.enter_dist_m)) {
+        const auto dr = dock.update(pred.x, pred.y, pred.yaw, 1.60, 0.0, 0.0, true, at_end);
+        v_cmd = dr.v_cmd;
+        w_nom = dr.omega_cmd;
+        done = dock.isSettled();
+      } else {
+        const auto res = mpc.computeCycle(pred.x, pred.y, pred.yaw, pred.v, pred.omega);
+        v_cmd = res.v_cmd;
+        w_nom = res.omega_cmd;
+        qp_us.push_back(res.qp_time_us);
+      }
+
+      const bool dob_on = !done && (std::fabs(v_cmd) > 1e-3);
+      const double d_hat = dob.update(last_w_cmd, w_act, dob_on);
+      const double w_cmd = dob_on ? std::clamp(w_nom - d_hat, -1.0, 1.0) : w_nom;
+      delay_pred.recordCommand(t, v_cmd, w_nom);
+      last_w_cmd = w_cmd;
+
+      q_cmd.push_back({t + 0.04, {v_cmd, w_cmd}});
+      double v_del = 0.0, w_del = 0.0;
+      while (q_cmd.size() > 1 && q_cmd[1].first <= t + dt) {
+        q_cmd.pop_front();
+      }
+      if (!q_cmd.empty() && q_cmd.front().first <= t + dt) {
+        v_del = q_cmd.front().second.first;
+        w_del = q_cmd.front().second.second;
+      }
+
+      const int sub = 10;
+      const double sdt = dt / sub;
+      for (int s = 0; s < sub; ++s) {
+        const double v_eff = (std::fabs(v_del) < 0.045 && std::fabs(v_act) < 0.02) ? 0.0 : v_del;
+        const double w_eff = (std::fabs(v_eff) < 1e-3 && std::fabs(w_del) < 0.42) ? 0.0 : (0.94 * w_del - 0.04);
+        v_act += (sdt / 0.03) * (v_eff - v_act);
+        w_act += (sdt / 0.035) * (w_eff - w_act);
+        x += v_act * std::cos(yaw) * sdt;
+        y += v_act * std::sin(yaw) * sdt;
+        yaw = wrapAngle(yaw + w_act * sdt);
+      }
+      if (done) break;
+    }
+
+    end_mm = 1000.0 * std::hypot(x - 1.60, y - 0.0);
+    head_deg = std::fabs(wrapAngle(yaw)) * 180.0 / kPi;
+    setups = mpc.solverSetupCount();
+    hot_updates = mpc.solverHotUpdateCount();
+    if (!qp_us.empty()) {
+      std::sort(qp_us.begin(), qp_us.end());
+      p99_us = qp_us[std::min(qp_us.size() - 1, (qp_us.size() * 99) / 100)];
+    }
+  };
+
+  CorridorGateResult out;
+  double unguarded_clear = 0.0, dummy1 = 0.0, dummy2 = 0.0, dummy3 = 0.0;
+  std::size_t s0 = 0, h0 = 0;
+  sim_once(false, unguarded_clear, dummy1, dummy2, dummy3, s0, h0);
+  out.unguarded_collided = (unguarded_clear < 0.0);
+
+  sim_once(true, out.guarded_min_clearance_mm, out.guarded_endpoint_mm,
+           out.guarded_heading_deg, out.guarded_qp_p99_us,
+           out.setup_count, out.hot_update_count);
+  return out;
+}
+
 const char * tierName(Tier t)
 {
   switch (t) {
@@ -402,6 +586,27 @@ int main()
     {
       all_gates_pass = false;
     }
+  }
+
+  const auto cg = runCorridorBoxBypassGate();
+  std::cout << "\n| Scenario G5 (20x20cm Box on Straight Path) | Min Box Clearance (mm) | Endpoint Err (mm) | Heading Err (deg) | OSQP Setups / HotUpdates | QP p99 (us) |\n";
+  std::cout << "|---|---:|---:|---:|---:|---:|\n";
+  std::cout << "| V2.1 Corridor Soft-QP (Ts=0.10,cmd_dt=0.05,N=25) | "
+            << std::fixed << std::setprecision(2) << cg.guarded_min_clearance_mm << " | "
+            << cg.guarded_endpoint_mm << " | " << cg.guarded_heading_deg << " | "
+            << cg.setup_count << " / " << cg.hot_update_count << " | "
+            << std::setprecision(1) << cg.guarded_qp_p99_us << " |\n";
+
+  if (!cg.unguarded_collided ||
+      cg.guarded_min_clearance_mm < 40.0 ||
+      cg.guarded_endpoint_mm >= 20.0 ||
+      cg.guarded_heading_deg >= 2.0 ||
+      cg.setup_count != 1 ||
+      cg.hot_update_count < 30 ||
+      cg.guarded_qp_p99_us >= 1000.0)
+  {
+    std::cerr << "FAIL: G5 corridor box-bypass gate not met.\n";
+    all_gates_pass = false;
   }
 
   if (!all_gates_pass) {

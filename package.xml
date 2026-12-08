@@ -4,10 +4,10 @@
   <name>linear_mpc_controller</name>
   <version>0.3.0</version>
   <description>
-    Differential-drive trajectory tracking: ROS-free linear time-varying MPC
-    core (Frenet errors, condensed QP, fallback contract) plus ROS2 nodes,
-    trajectory adapter, velocity arbiter and reference tooling. Advancement
-    of yeezhouyi/mpc_controller per the 12-week linear-MPC+residual-RL plan.
+    Differential-drive local planning and trajectory control: ROS-free LTV MPC
+    core with persistent hot-started OSQP, Frenet free-interval soft corridor
+    obstacle avoidance, delay compensation, yaw disturbance observer, terminal
+    docking, and native ROS 2 Nav2 controller_server plugin.
   </description>
   <maintainer email="1529198419@qq.com">yeezhouyi</maintainer>
   <license>Apache-2.0</license>
@@ -21,8 +21,9 @@
   <depend>sensor_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>visualization_msgs</depend>
 
-  <!-- B6B: Nav2 controller_server plugin -->
+  <!-- B6B + V2.1: Nav2 controller_server plugin -->
   <depend>nav2_core</depend>
   <depend>nav2_util</depend>
   <depend>nav2_costmap_2d</depend>

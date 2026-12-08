@@ -3,18 +3,25 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace linear_mpc_controller
 {
 
 LinearMpcController::LinearMpcController(const MpcParams & params, std::vector<TrackPoint> traj)
-: params_(params), traj_(std::move(traj)), fallback_(FallbackParams{
-    params_.Ts, params_.v_min, params_.v_max, params_.omega_max,
+: params_(params),
+  traj_(std::move(traj)),
+  fallback_(FallbackParams{
+    (params_.cmd_dt > 0.0) ? params_.cmd_dt : params_.Ts,
+    params_.v_min, params_.v_max, params_.omega_max,
     0.8, 10})
 {
   solver_ = makeDefaultSolver(
     params_.qp_max_iter, params_.qp_abs_tol, params_.qp_rel_tol, params_.qp_timeout_s);
-  // A4.2: the protocol reads the same declared numbers as Python's MpcParams.
+  if (params_.cmd_dt > 0.0) {
+    gate_.v_max = params_.v_max;
+    gate_.Ts = params_.cmd_dt;
+  }
   reacq_.p.max_reject_run = params_.max_reject_run;
   reacq_.p.v_probation = params_.v_probation;
   reacq_.p.probation_steps = params_.probation_steps;
@@ -27,15 +34,14 @@ void LinearMpcController::setReference(std::vector<TrackPoint> traj)
   traj_ = std::move(traj);
   fallback_.reset();
   have_warm_ = false;
-  // A5.1: a new Path resets the gate (never carry a stale anchor across).
   gate_.reset(0.0);
   gate_initialized_ = false;
   reject_run_ = 0;
-  // A4.2: a new Path drops any in-flight reacquire (mirrors set_reference).
   reacq_.resetAll();
 }
 
-MpcCycleResult LinearMpcController::computeCycle(double px, double py, double yaw, double v, double omega)
+MpcCycleResult LinearMpcController::computeCycle(
+  double px, double py, double yaw, double v, double omega)
 {
   ++cycle_;
   MpcCycleResult res;
@@ -46,11 +52,6 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
     return res;
   }
 
-  // ---- A4.2 reacquire seeking: no QP while we re-anchor ---------------
-  // Mirrors mpc.py: GLOBAL search with the heading gate ON; candidates must
-  // survive the four screens (distance / heading / ambiguity / same-seg
-  // stability) before an atomic commit; every seeking cycle decelerates to
-  // zero instead of feeding a stale anchor to the QP.
   if (reacq_.inSeeking()) {
     const WindowedProjection cand = closestPointWindowed(
       traj_, px, py, yaw, -1.0, {}, 0,
@@ -69,8 +70,6 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
       return res;
     }
     if (rc.committed) {
-      // atomic commit (A4.2 steps 4/5): new baseline, zeroed budget,
-      // dropped QP warm start -- then probation.
       gate_.reset(rc.committed_arc);
       gate_initialized_ = true;
       reject_run_ = 0;
@@ -79,10 +78,9 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
     }
     res.health = HealthState::OK;
     res.reason = "REACQUIRE_SEEKING";
-    return res;   // decel-to-zero: zero command while seeking
+    return res;
   }
 
-  // ---- A2 raw windowed projection + A5.1 acceptance gate --------------
   const double s_prev = gate_initialized_ ? gate_.accepted_arc : -1.0;
   const WindowedProjection raw = closestPointWindowed(
     traj_, px, py, yaw, s_prev, {}, 0,
@@ -90,7 +88,6 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
     params_.heading_gate_rad, params_.tie_eps_m);
   res.projection_stage = raw.stage;
   if (raw.stage == 3) {
-    // NO unconstrained global-argmin fallback (fail-open closed, A2).
     res.health = HealthState::EMERGENCY_STOP;
     res.reason = "PROJECTION_AMBIGUOUS";
     res.fallback_used = true;
@@ -98,13 +95,10 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
     return res;
   }
   if (!gate_initialized_) {
-    // anchor cycle: accept the first trustworthy projection (controller
-    // semantics: baseline = raw arc unconditionally, mirroring mpc.py).
     gate_.reset(raw.arc);
     gate_initialized_ = true;
     reject_run_ = 0;
   } else {
-    // tangent at the last ACCEPTED arc (never the raw candidate's segment)
     const TrackPoint tan_pt = sampleByArc(traj_, gate_.accepted_arc);
     const GateDecision dec = gate_.step(px, py, raw.arc, tan_pt.yaw);
     if (!dec.accepted) {
@@ -113,18 +107,14 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
       reject_run_ = 0;
     }
     if (reject_run_ > params_.max_reject_run) {
-      // A4.2: stop trusting the stale anchor and enter SEEKING.  mpc.py does
-      // NOT return on this cycle -- the QP still runs on the frozen baseline
-      // and the NEXT cycle decelerates to zero while seeking.
       reacq_.enterSeeking();
     }
   }
-  // ---- A4.2 probation window (A5.0): speed cap, completion says no ----
+
   const bool probation = reacq_.tickProbation();
   res.in_probation = probation;
   res.reacquire_count = reacq_.reacquire_events;
-  // anchor/err at the ACCEPTED arc (A5.0): the QP never sees a rejected
-  // raw projection.
+
   TrackPoint anchor;
   Eigen::Vector4d x0;
   frenetErrorAtArc(px, py, yaw, v, omega, anchor, x0);
@@ -133,33 +123,70 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
   res.reject_run = reject_run_;
 
   CondensedMpcProblem prob(params_, traj_, anchor.s);
+  const auto & anchors = prob.anchors();
+  if (static_cast<int>(anchors.size()) == params_.N + 1) {
+    res.anchors_used.assign(anchors.begin() + 1, anchors.end());
+  }
+
+  std::vector<CorridorStepBound> corridor;
+  if (corridor_provider_) {
+    corridor = corridor_provider_(anchors, x0(kEy));
+    if (static_cast<int>(corridor.size()) == params_.N) {
+      res.corridor_used = corridor;
+    } else {
+      corridor.clear();
+    }
+  }
+
   Eigen::MatrixXd H, C;
   Eigen::VectorXd q, l, u;
-  prob.build(x0, H, q, C, l, u);
+  const int nv = prob.build(x0, H, q, C, l, u, corridor, &h_mask_, &c_mask_);
 
-  QpSolution sol = solver_->solve(H, q, C, l, u, have_warm_ ? warm_ : Eigen::VectorXd());
+  const Eigen::VectorXd warm_arg =
+    (have_warm_ && warm_.size() == nv) ? warm_ : Eigen::VectorXd();
+  QpSolution sol = solver_->solveWithMask(H, q, C, l, u, warm_arg, h_mask_, c_mask_);
   res.qp_status = sol.status;
   res.qp_iterations = sol.iterations;
   res.qp_time_us = sol.solve_time_us;
 
   if (sol.status == QpSolution::Status::kSolved ||
-      sol.status == QpSolution::Status::kApproximate) {
-    // shift warm start: drop first block, pad zeros
-    warm_ = Eigen::VectorXd::Zero(2 * params_.N);
-    if (2 * params_.N > 2) {
-      warm_.head(2 * params_.N - 2) = sol.u.tail(2 * params_.N - 2);
+      sol.status == QpSolution::Status::kApproximate)
+  {
+    const int N = params_.N;
+    const int nu = 2 * N;
+    warm_ = Eigen::VectorXd::Zero(nv);
+    if (nu > 2) {
+      warm_.head(nu - 2) = sol.u.head(nu).tail(nu - 2);
+    }
+    if (nv > nu) {
+      const int M = nv - nu;
+      warm_.segment(nu, M) = sol.u.segment(nu, M);
+      double max_sl = 0.0;
+      for (int m = 0; m < M; ++m) {
+        max_sl = std::max(max_sl, sol.u(nu + m));
+      }
+      res.max_corridor_slack = max_sl;
     }
     have_warm_ = true;
+
+    res.predicted_ey.resize(N, 0.0);
+    Eigen::Vector4d x_pred = x0;
+    for (int k = 0; k < N; ++k) {
+      x_pred = prob.A_d()[k] * x_pred + prob.B_d()[k] * sol.u.segment<2>(2 * k);
+      res.predicted_ey[k] = x_pred(kEy);
+    }
+
     const double a0 = sol.u(0);
     const double alpha0 = sol.u(1);
     res.a0 = a0;
     res.alpha0 = alpha0;
-    double v_cmd = x0(kV) + params_.Ts * a0;
-    const double w_cmd = x0(kOmega) + params_.Ts * alpha0;
+    const double dt_cmd = (params_.cmd_dt > 0.0) ? params_.cmd_dt : params_.Ts;
+    double v_cmd = x0(kV) + dt_cmd * a0;
+    const double w_cmd = x0(kOmega) + dt_cmd * alpha0;
     if (reject_run_ > 0) {
-      v_cmd = std::min(v_cmd, params_.v_probation);   // A5.0 reject cap
+      v_cmd = std::min(v_cmd, params_.v_probation);
     }
-    res.constraint_violation = maxConstraintViolation(x0, prob, sol.u);
+    res.constraint_violation = maxConstraintViolation(x0, prob, sol.u, corridor);
 
     int stage = 0;
     HealthState h = HealthState::OK;
@@ -181,7 +208,6 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
     return res;
   }
 
-  // solver failure -> fallback from zero (deterministic stop)
   int stage = 0;
   HealthState h = HealthState::QP_INFEASIBLE;
   fallback_.apply(0.0, 0.0, HealthState::QP_INFEASIBLE, res.v_cmd, res.omega_cmd, h, stage);
@@ -192,10 +218,13 @@ MpcCycleResult LinearMpcController::computeCycle(double px, double py, double ya
   return res;
 }
 
-double LinearMpcController::maxConstraintViolation(const Eigen::Vector4d & x0,
-  const CondensedMpcProblem & prob, const Eigen::VectorXd & U) const
+double LinearMpcController::maxConstraintViolation(
+  const Eigen::Vector4d & x0, const CondensedMpcProblem & prob,
+  const Eigen::VectorXd & U, const std::vector<CorridorStepBound> & corridor) const
 {
   const int N = params_.N;
+  const int nu = 2 * N;
+  const bool use_corridor = (static_cast<int>(corridor.size()) == N && U.size() > nu);
   double viol = 0.0;
   Eigen::Vector4d x = x0;
   for (int k = 0; k < N; ++k) {
@@ -205,6 +234,17 @@ double LinearMpcController::maxConstraintViolation(const Eigen::Vector4d & x0,
     viol = std::max({viol,
       std::fabs(U(2 * k)) - params_.a_max,
       std::fabs(U(2 * k + 1)) - params_.alpha_max});
+    if (use_corridor && ((k % 3) == 0 || k == N - 1)) {
+      const int m_idx = ((k % 3) == 0) ? (k / 3) : (static_cast<int>(U.size()) - nu - 1);
+      const double eps_k = U(nu + m_idx);
+      viol = std::max(viol, -eps_k);
+      if (corridor[k].ey_min > -1e19) {
+        viol = std::max(viol, corridor[k].ey_min - (x(kEy) + eps_k));
+      }
+      if (corridor[k].ey_max < 1e19) {
+        viol = std::max(viol, (x(kEy) - eps_k) - corridor[k].ey_max);
+      }
+    }
   }
   return std::max(viol, 0.0);
 }
