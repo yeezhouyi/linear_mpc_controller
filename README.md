@@ -215,6 +215,8 @@ colcon build --packages-select linear_mpc_controller --cmake-args \
 
 - `Release` matters. A Debug build of the Eigen/OSQP path is 5-10x slower and the
   timing figures become meaningless.
+- If your workspace contains extra git worktrees (e.g. `worktrees/linear_mpc_t07`),
+  pass `--base-paths src` to `colcon build` to avoid duplicate-package errors.
 - `-Dosqp_DIR` is only needed when the ROS vendor package is absent. With
   `ros-$ROS_DISTRO-osqp-vendor` installed, `find_package(osqp)` resolves it and the
   flag can be dropped. `CMakeLists.txt` now fails with an actionable message when
