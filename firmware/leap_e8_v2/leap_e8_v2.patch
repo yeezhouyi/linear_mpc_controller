@@ -1,0 +1,450 @@
+diff --git a/main/control/firmware_v2_math.hpp b/main/control/firmware_v2_math.hpp
+new file mode 100644
+index 0000000..15a2486
+--- /dev/null
++++ b/main/control/firmware_v2_math.hpp
+@@ -0,0 +1,154 @@
++#ifndef LEAP_E8_V2_FIRMWARE_V2_MATH_HPP_
++#define LEAP_E8_V2_FIRMWARE_V2_MATH_HPP_
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++namespace leap_fw_v2
++{
++
++inline constexpr float kPiF = 3.14159265358979323846f;
++
++inline float normalizeAngleRad(float angle)
++{
++  while (angle > kPiF) {
++    angle -= 2.0f * kPiF;
++  }
++  while (angle < -kPiF) {
++    angle += 2.0f * kPiF;
++  }
++  return angle;
++}
++
++struct RawPulseOdomParams
++{
++  float wheel_diameter_mm = 65.0f;
++  float track_width_mm = 131.7f;
++  float pulses_per_rev = 4680.0f;
++};
++
++struct RawPulseOdomState
++{
++  float x_mm = 0.0f;
++  float y_mm = 0.0f;
++  float yaw_rad = 0.0f;
++  float total_distance_mm = 0.0f;
++  float vx_mms = 0.0f;
++  float wz_rads = 0.0f;
++};
++
++inline void stepRawPulseOdomRk2(
++  RawPulseOdomState & state,
++  int32_t dcount_left,
++  int32_t dcount_right,
++  float dt,
++  const RawPulseOdomParams & params)
++{
++  if (dt <= 0.0f || params.pulses_per_rev <= 0.0f ||
++    params.wheel_diameter_mm <= 0.0f || params.track_width_mm <= 0.0f)
++  {
++    return;
++  }
++
++  const float mm_per_pulse = (kPiF * params.wheel_diameter_mm) / params.pulses_per_rev;
++  const float ds_left = static_cast<float>(dcount_left) * mm_per_pulse;
++  const float ds_right = static_cast<float>(dcount_right) * mm_per_pulse;
++  const float ds = 0.5f * (ds_left + ds_right);
++  const float dyaw = (ds_right - ds_left) / params.track_width_mm;
++
++  const float yaw_mid = state.yaw_rad + 0.5f * dyaw;
++  state.x_mm += ds * std::cos(yaw_mid);
++  state.y_mm += ds * std::sin(yaw_mid);
++  state.yaw_rad = normalizeAngleRad(state.yaw_rad + dyaw);
++  state.total_distance_mm += std::fabs(ds);
++  state.vx_mms = ds / dt;
++  state.wz_rads = dyaw / dt;
++}
++
++struct WheelPwmParams
++{
++  float deadband_pwm[2] = {135.0f, 135.0f};
++  float ff_pwm_per_rpm[2] = {0.8f, 0.8f};
++  float ramp_rpm = 12.0f;
++  float max_pwm = 255.0f;
++  float zero_rpm_eps = 0.2f;
++};
++
++inline int16_t computeSmoothWheelPwm(
++  int wheel_idx,
++  float target_rpm,
++  float pid_output,
++  const WheelPwmParams & params)
++{
++  if (wheel_idx < 0 || wheel_idx > 1) {
++    return 0;
++  }
++  if (!std::isfinite(target_rpm) || !std::isfinite(pid_output)) {
++    return 0;
++  }
++  const float abs_target = std::fabs(target_rpm);
++  if (abs_target < params.zero_rpm_eps) {
++    return 0;
++  }
++
++  const float sign = (target_rpm > 0.0f) ? 1.0f : -1.0f;
++  const float ramp_denom = (params.ramp_rpm > 1e-3f) ? params.ramp_rpm : 1e-3f;
++  const float ramp_ratio = std::min(1.0f, abs_target / ramp_denom);
++  const float db_ff = sign * params.deadband_pwm[wheel_idx] * ramp_ratio;
++  const float vel_ff = params.ff_pwm_per_rpm[wheel_idx] * target_rpm;
++  const float raw = db_ff + vel_ff + pid_output;
++  const float clamped = std::clamp(raw, -params.max_pwm, params.max_pwm);
++  return static_cast<int16_t>(std::lround(clamped));
++}
++
++struct PingGateState
++{
++  uint32_t last_ok_ms = 0;
++  uint32_t last_ping_ms = 0;
++  uint32_t consecutive_pub_failures = 0;
++  bool ping_attempted = false;
++};
++
++inline void resetPingGate(PingGateState & state, uint32_t now_ms)
++{
++  state.last_ok_ms = now_ms;
++  state.last_ping_ms = now_ms;
++  state.consecutive_pub_failures = 0;
++  state.ping_attempted = false;
++}
++
++inline void recordTransportOk(PingGateState & state, uint32_t now_ms)
++{
++  state.last_ok_ms = now_ms;
++  state.consecutive_pub_failures = 0;
++}
++
++inline void recordPublishFailure(PingGateState & state)
++{
++  ++state.consecutive_pub_failures;
++}
++
++inline bool shouldPingAgent(
++  PingGateState & state,
++  uint32_t now_ms,
++  uint32_t idle_timeout_ms = 1500,
++  uint32_t max_pub_failures = 3,
++  uint32_t min_ping_interval_ms = 1000)
++{
++  if (state.ping_attempted && (now_ms - state.last_ping_ms) < min_ping_interval_ms) {
++    return false;
++  }
++  const bool idle_expired = (now_ms - state.last_ok_ms) >= idle_timeout_ms;
++  const bool pub_failed = state.consecutive_pub_failures >= max_pub_failures;
++  if (idle_expired || pub_failed) {
++    state.last_ping_ms = now_ms;
++    state.ping_attempted = true;
++    return true;
++  }
++  return false;
++}
++
++}  // namespace leap_fw_v2
++
++#endif  // LEAP_E8_V2_FIRMWARE_V2_MATH_HPP_
+diff --git a/main/control/motion_controller.cpp b/main/control/motion_controller.cpp
+index 8e06ba8..e94605e 100644
+--- a/main/control/motion_controller.cpp
++++ b/main/control/motion_controller.cpp
+@@ -8,8 +8,14 @@
+ #define DEBUG_PID 0
+ static const char* TAG = "PID_CTRL";
+ 
+-static const float kWheelDiameter = 65.0f; 
+-static const float kTrackWidth = 150.0f;   
++#ifndef LEAP_WHEEL_DIAMETER_MM
++#define LEAP_WHEEL_DIAMETER_MM 65.14f
++#endif
++#ifndef LEAP_TRACK_WIDTH_MM
++#define LEAP_TRACK_WIDTH_MM 127.81f
++#endif
++static const float kWheelDiameter = LEAP_WHEEL_DIAMETER_MM;
++static const float kTrackWidth = LEAP_TRACK_WIDTH_MM;
+ static const float kLy = kTrackWidth / 2.0f; 
+ static const float kRpmToMms = (M_PI * kWheelDiameter) / 60.0f; 
+ static const float kMmsToRpm = 1.0f / kRpmToMms;
+@@ -107,14 +113,24 @@ void MotionController::ResetOdometry() {
+   need_reset_yaw_offset_ = true; 
+   total_distance_ = 0.0f; // 重置总路程
+   pos_x_ = pos_y_ = odom_yaw_ = imu_yaw_rel_ = 0.0f;
++  raw_vx_mms_ = raw_wz_rads_ = 0.0f;
+   target_pos_x_ = target_pos_y_ = target_pos_yaw_ = 0.0f;
+   pid_pos_x_.Reset(); pid_pos_y_.Reset(); pid_pos_yaw_.Reset();
+ }
+ 
++#ifndef LEAP_CHASSIS_FLIP_180
++#define LEAP_CHASSIS_FLIP_180 1
++#endif
++
+ void MotionController::CalculateKinematics(float linear_x, float linear_y, float angular_z) {
+   (void)linear_y;
++#if LEAP_CHASSIS_FLIP_180
++  final_target_vel_[0] = (-linear_x - angular_z * kLy) * kMmsToRpm;
++  final_target_vel_[1] = (-linear_x + angular_z * kLy) * kMmsToRpm;
++#else
+   final_target_vel_[0] = (linear_x - angular_z * kLy) * kMmsToRpm;
+   final_target_vel_[1] = (linear_x + angular_z * kLy) * kMmsToRpm;
++#endif
+ }
+ 
+ void MotionController::Drive(float linear_x, float linear_y, float angular_z) {
+@@ -127,13 +143,9 @@ void MotionController::Drive(float linear_x, float linear_y, float angular_z) {
+   CalculateKinematics(linear_x, linear_y, angular_z);
+ }
+ 
+-int16_t MotionController::ApplyDeadband(float target_vel, float pid_output) {
+-  const float kDeadband = 150.0f; 
+-  if (std::abs(target_vel) > 0.1f && std::abs(pid_output) > 0.1f) {
+-    float out = pid_output + (pid_output > 0 ? kDeadband : -kDeadband);
+-    return static_cast<int16_t>(std::clamp(out, -kMaxPwm, kMaxPwm));
+-  }
+-  return 0; 
++int16_t MotionController::ApplyDeadband(int wheel_idx, float target_vel, float pid_output) {
++  const leap_fw_v2::WheelPwmParams pwm_params{};
++  return leap_fw_v2::computeSmoothWheelPwm(wheel_idx, target_vel, pid_output, pwm_params);
+ }
+ 
+ void MotionController::Update(float dt, float current_imu_yaw_rad) {
+@@ -144,31 +156,41 @@ void MotionController::Update(float dt, float current_imu_yaw_rad) {
+   const float kPulsesPerRev = 4680.0f; 
+   const int sign[kNumWheels] = {-1, 1}; // 右侧轮反向读取
+ 
++  int32_t dcount[kNumWheels] = {0, 0};
+   for (int i = 0; i < kNumWheels; ++i) {
+     int32_t current_count = encs_[i]->GetCount() * sign[i];
+-    float pps = (current_count - last_count_[i]) / dt;
++    dcount[i] = current_count - last_count_[i];
++    float pps = static_cast<float>(dcount[i]) / dt;
+     last_count_[i] = current_count;
+     float raw_rpm = (pps / kPulsesPerRev) * 60.0f;
+     filtered_rpm_[i] = kAlpha * raw_rpm + (1.0f - kAlpha) * filtered_rpm_[i];
+   }
+ 
+-  // 2. 里程计更新
+-  float local_vx, local_vy, local_vw;
+-  GetVelocity(&local_vx, &local_vy, &local_vw);
+-
+-  // 累加计算小车真实走过的总路程 (用于精确定长循迹)
+-  float step_dist = std::sqrt(local_vx * local_vx + local_vy * local_vy) * dt;
+-  total_distance_ += step_dist;
++  // 2. 里程计更新 (原始脉冲 RK2 中点积分，消除低通滤波滞后损失)
++  leap_fw_v2::RawPulseOdomParams odom_params{};
++  odom_params.wheel_diameter_mm = kWheelDiameter;
++  odom_params.track_width_mm = kTrackWidth;
++  odom_params.pulses_per_rev = kPulsesPerRev;
++  leap_fw_v2::RawPulseOdomState odom_state{pos_x_, pos_y_, odom_yaw_, total_distance_, raw_vx_mms_, raw_wz_rads_};
++#if LEAP_CHASSIS_FLIP_180
++  leap_fw_v2::stepRawPulseOdomRk2(odom_state, -dcount[1], -dcount[0], dt, odom_params);
++#else
++  leap_fw_v2::stepRawPulseOdomRk2(odom_state, dcount[0], dcount[1], dt, odom_params);
++#endif
++  pos_x_ = odom_state.x_mm;
++  pos_y_ = odom_state.y_mm;
++  odom_yaw_ = odom_state.yaw_rad;
++  total_distance_ = odom_state.total_distance_mm;
++  raw_vx_mms_ = odom_state.vx_mms;
++  raw_wz_rads_ = odom_state.wz_rads;
++  float local_vx = raw_vx_mms_;
++  float local_vw = raw_wz_rads_;
+ 
+   if (need_reset_yaw_offset_) {
+       yaw_offset_ = current_imu_yaw_rad;
+       need_reset_yaw_offset_ = false;
+   }
+   imu_yaw_rel_ = NormalizeAngle(current_imu_yaw_rad - yaw_offset_);
+-  odom_yaw_ += local_vw * dt;
+-  odom_yaw_ = NormalizeAngle(odom_yaw_);
+-  pos_x_ += (local_vx * std::cos(odom_yaw_) - local_vy * std::sin(odom_yaw_)) * dt;
+-  pos_y_ += (local_vx * std::sin(odom_yaw_) + local_vy * std::cos(odom_yaw_)) * dt;
+ // ESP_LOGI(TAG,
+ //          "local_vx=%.6f, local_vy=%.6f, local_vw=%.6f, yaw=%.6f, pos_y=%.6f",
+ //          local_vx, local_vy, local_vw, odom_yaw_, pos_y_);
+@@ -266,7 +288,7 @@ void MotionController::Update(float dt, float current_imu_yaw_rad) {
+     if (std::abs(target_vel_[i]) < 0.1f) pid_vel_[i].Reset();
+     
+     float raw_pwm = pid_vel_[i].Calculate(target_vel_[i], filtered_rpm_[i], dt);
+-    int16_t final_pwm = ApplyDeadband(target_vel_[i], raw_pwm);
++    int16_t final_pwm = ApplyDeadband(i, target_vel_[i], raw_pwm);
+     
+ #if DEBUG_PID
+     if (i == 0) {
+@@ -280,15 +302,9 @@ void MotionController::Update(float dt, float current_imu_yaw_rad) {
+ 
+ void MotionController::GetVelocity(float* linear_x, float* linear_y, float* angular_z) const {
+   if (!linear_x || !linear_y || !angular_z) return;
+-
+-  float v[kNumWheels];
+-  for (int i = 0; i < kNumWheels; ++i) {
+-    v[i] = filtered_rpm_[i] * kRpmToMms;
+-  }
+-
+-  *linear_x = (v[0] + v[1]) / 2.0f;
++  *linear_x = raw_vx_mms_;
+   *linear_y = 0.0f;
+-  *angular_z = (-v[0] + v[1]) / (2.0f * kLy);
++  *angular_z = raw_wz_rads_;
+ }
+ 
+ void MotionController::Stop() {
+diff --git a/main/control/motion_controller.h b/main/control/motion_controller.h
+index cbad468..33a8910 100644
+--- a/main/control/motion_controller.h
++++ b/main/control/motion_controller.h
+@@ -3,7 +3,8 @@
+ 
+ #include "motor_driver.h"
+ #include "encoder_driver.h"
+-#include "pid_controller.h"
++#include "pid_controller.h"
++#include "firmware_v2_math.hpp"
+ 
+ enum class ControlMode { kVelocity, kPosition, kRelativeSeq };
+ enum class SeqState { kIdle, kForward, kSettle, kTurn };
+@@ -18,7 +19,8 @@ class MotionController {
+   MotionController(At8236Motor& left_motor, At8236Motor& right_motor,
+                    QuadratureEncoder& left_encoder, QuadratureEncoder& right_encoder);
+                    
+-  int16_t ApplyDeadband(float target_vel, float pid_output);
++  int16_t ApplyDeadband(int wheel_idx, float target_vel, float pid_output);
++  int16_t ApplyDeadband(float target_vel, float pid_output) { return ApplyDeadband(0, target_vel, pid_output); }
+   void SetMaxAcceleration(float accel_mms2);
+   void MoveToPosition(float target_x, float target_y, float target_yaw);
+   void MoveRelative(float distance_mm, float angle_deg);
+@@ -62,7 +64,8 @@ class MotionController {
+   PidController pid_pos_y_;
+   PidController pid_pos_yaw_;
+ 
+-  float pos_x_ = 0.0f, pos_y_ = 0.0f, odom_yaw_ = 0.0f;
++  float pos_x_ = 0.0f, pos_y_ = 0.0f, odom_yaw_ = 0.0f;
++  float raw_vx_mms_ = 0.0f, raw_wz_rads_ = 0.0f;
+   float imu_yaw_rel_ = 0.0f;
+   float total_distance_ = 0.0f; // 新增：累计轨迹路程(包含曲线)
+   float target_pos_x_ = 0.0f, target_pos_y_ = 0.0f, target_pos_yaw_ = 0.0f;
+diff --git a/main/tasks/network/microros_task.cpp b/main/tasks/network/microros_task.cpp
+index 6e7a9d3..34ad0fa 100644
+--- a/main/tasks/network/microros_task.cpp
++++ b/main/tasks/network/microros_task.cpp
+@@ -16,6 +16,7 @@
+ #include "msg/motion_msg.h"
+ #include "msg/ultrasonic_msg.h"
+ #include "pid_config.h"
++#include "../control/firmware_v2_math.hpp"
+ 
+ #include "geometry_msgs/msg/twist.h"
+ #include "leap_interfaces/srv/get_speed_pid.h"
+@@ -44,9 +45,11 @@ static const char *TAG = "MICROROS";
+ static constexpr size_t kLaserScanPointCount = 360;
+ static constexpr double kDegToRad = 0.017453292519943295;
+ static constexpr double kGravity = 9.80665;
+-static constexpr TickType_t kAgentCheckIntervalTicks = pdMS_TO_TICKS(1000);
+-static constexpr int kAgentPingTimeoutMs = 500;
++static constexpr uint32_t kAgentIdleTimeoutMs = 2500;
++static constexpr uint32_t kAgentMaxPubFailures = 3;
++static constexpr int kAgentPingTimeoutMs = 80;
+ static constexpr uint8_t kAgentPingAttempts = 2;
++static leap_fw_v2::PingGateState s_ping_gate = {};
+ 
+ #ifndef CONFIG_MICRO_ROS_LOCAL_PORT
+ #define CONFIG_MICRO_ROS_LOCAL_PORT "8888"
+@@ -125,7 +128,9 @@ static bool s_ros_session_error = false;
+ 
+ #define RCPUBLISHCHECK(fn) do { \
+     rcl_ret_t rc = (fn); \
+-    if (rc != RCL_RET_OK) { \
++    if (rc == RCL_RET_OK) { \
++    } else { \
++        leap_fw_v2::recordPublishFailure(s_ping_gate); \
+         s_ros_session_error = true; \
+         ESP_LOGW(TAG, "rcl publish failed line %d: %d", __LINE__, static_cast<int>(rc)); \
+     } \
+@@ -231,6 +236,7 @@ static void handle_cmd_vel(const geometry_msgs__msg__Twist *msg) {
+     cmd.target_wz = static_cast<float>(msg->angular.z);
+     xQueueOverwrite(q_motion_cmd, &cmd);
+     g_emergency_stop = false;
++    leap_fw_v2::recordTransportOk(s_ping_gate, pdTICKS_TO_MS(xTaskGetTickCount()));
+ }
+ 
+ static void set_speed_pid_response(
+@@ -352,7 +358,7 @@ static void publish_scan(int64_t stamp_ms) {
+     for (size_t i = 0; i < kLaserScanPointCount; ++i) {
+         s_scan_msg.ranges.data[i] = lidar.distances[i] > 0
+             ? static_cast<float>(lidar.distances[i]) / 1000.0f
+-            : 0.0f;
++            : NAN;
+     }
+     RCPUBLISHCHECK(rcl_publish(&s_scan_publisher, &s_scan_msg, nullptr));
+ }
+@@ -437,6 +443,7 @@ static bool setup_udp_transport() {
+ static bool create_ros_entities() {
+     s_publish_tick = 0;
+     s_last_agent_check_tick = xTaskGetTickCount();
++    leap_fw_v2::resetPingGate(s_ping_gate, pdTICKS_TO_MS(s_last_agent_check_tick));
+     s_ros_session_error = false;
+     reset_ros_handles();
+ 
+@@ -482,8 +489,12 @@ static bool create_ros_entities() {
+     s_ultrasonic_msg.range = NAN;
+ 
+     s_imu_msg.orientation_covariance[0] = -1.0;
+-    s_imu_msg.angular_velocity_covariance[0] = -1.0;
+-    s_imu_msg.linear_acceleration_covariance[0] = -1.0;
++    s_imu_msg.angular_velocity_covariance[0] = 1e-3;
++    s_imu_msg.angular_velocity_covariance[4] = 1e-3;
++    s_imu_msg.angular_velocity_covariance[8] = 2.5e-4;
++    s_imu_msg.linear_acceleration_covariance[0] = 0.04;
++    s_imu_msg.linear_acceleration_covariance[4] = 0.04;
++    s_imu_msg.linear_acceleration_covariance[8] = 0.04;
+ 
+     s_allocator = rcl_get_default_allocator();
+     s_init_options = rcl_get_zero_initialized_init_options();
+@@ -525,7 +536,7 @@ static bool create_ros_entities() {
+         &s_node,
+         ROSIDL_GET_MSG_TYPE_SUPPORT(nav_msgs, msg, Odometry),
+         "odom",
+-        &pub_options));
++        &sensor_pub_options));
+     s_odom_publisher_initialized = true;
+ 
+     s_imu_publisher = rcl_get_zero_initialized_publisher();
+@@ -543,7 +554,7 @@ static bool create_ros_entities() {
+         &s_node,
+         ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, LaserScan),
+         "scan",
+-        &pub_options));
++        &sensor_pub_options));
+     s_scan_publisher_initialized = true;
+ 
+     s_battery_publisher = rcl_get_zero_initialized_publisher();
+@@ -778,13 +789,15 @@ static bool spin_once(int timeout_ms) {
+ }
+ 
+ static bool agent_still_reachable(TickType_t now) {
+-    if ((now - s_last_agent_check_tick) < kAgentCheckIntervalTicks) {
++    const uint32_t now_ms = pdTICKS_TO_MS(now);
++    if (!leap_fw_v2::shouldPingAgent(s_ping_gate, now_ms, kAgentIdleTimeoutMs, kAgentMaxPubFailures)) {
+         return true;
+     }
+ 
+     s_last_agent_check_tick = now;
+     const rmw_ret_t ping_ret = rmw_uros_ping_agent(kAgentPingTimeoutMs, kAgentPingAttempts);
+     if (ping_ret == RMW_RET_OK) {
++        leap_fw_v2::recordTransportOk(s_ping_gate, pdTICKS_TO_MS(xTaskGetTickCount()));
+         return true;
+     }
+ 

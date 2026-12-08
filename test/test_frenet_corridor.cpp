@@ -1,0 +1,238 @@
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+#include "linear_mpc_controller/control/frenet_corridor.hpp"
+#include "linear_mpc_controller/mpc/linear_mpc.hpp"
+
+using namespace linear_mpc_controller;
+
+namespace
+{
+
+std::vector<TrackPoint> makeStraight(double length_m, double v_ref)
+{
+  std::vector<TrackPoint> traj;
+  const int n = static_cast<int>(std::round(length_m / 0.02)) + 1;
+  for (int i = 0; i < n; ++i) {
+    TrackPoint pt;
+    pt.s = i * 0.02;
+    pt.x = pt.s;
+    pt.y = 0.0;
+    pt.yaw = 0.0;
+    pt.kappa = 0.0;
+    pt.v = v_ref;
+    traj.push_back(pt);
+  }
+  return traj;
+}
+
+std::vector<TrackPoint> makeSCurve(double length_m, double amp_m, double v_ref)
+{
+  std::vector<TrackPoint> traj;
+  const int n = 101;
+  double s_acc = 0.0;
+  for (int i = 0; i < n; ++i) {
+    const double x = length_m * static_cast<double>(i) / (n - 1);
+    const double w = kPi / length_m;
+    const double y = 0.5 * amp_m * (1.0 - std::cos(w * x));
+    const double dy = 0.5 * amp_m * w * std::sin(w * x);
+    const double ddy = 0.5 * amp_m * w * w * std::cos(w * x);
+    if (i > 0) {
+      s_acc += std::hypot(x - traj.back().x, y - traj.back().y);
+    }
+    TrackPoint pt;
+    pt.s = s_acc;
+    pt.x = x;
+    pt.y = y;
+    pt.yaw = std::atan(dy);
+    pt.kappa = ddy / std::pow(1.0 + dy * dy, 1.5);
+    pt.v = v_ref;
+    traj.push_back(pt);
+  }
+  return traj;
+}
+
+void testOpenHallway()
+{
+  FrenetCorridorParams cp;
+  FrenetCorridorExtractor ext(cp);
+  auto traj = makeStraight(1.6, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.0);
+
+  auto hallway = [](double /*x*/, double y) {
+    return std::fabs(y) > 0.70;
+  };
+  const auto bounds = ext.extract(prob.anchors(), 0.0, hallway);
+  assert(static_cast<int>(bounds.size()) == mp.N);
+  assert(ext.preferredSide() == 0);
+  for (const auto & b : bounds) {
+    assert(b.ey_min < -0.45);
+    assert(b.ey_max >  0.45);
+    assert(std::fabs(b.ey_ref) < 1e-9);
+  }
+}
+
+void testOnPathCenteredBoxAndHysteresis()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.07;  // r_safe = 0.18
+  cp.comfort_margin_m = 0.06;
+  cp.hysteresis_bonus_m = 0.08;
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.35);
+
+  // 20x20 cm box sitting DEAD-CENTER on the path at x in [0.70, 0.90], y in [-0.10, +0.10]
+  auto box_on_path = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.70 && x <= 0.90 && std::fabs(y) <= 0.10) return true;
+    return false;
+  };
+
+  // Start slightly left (+0.02 m) -> must commit to LEFT passage (+y)
+  const auto b1 = ext.extract(prob.anchors(), 0.02, box_on_path);
+  assert(static_cast<int>(b1.size()) == mp.N);
+  assert(ext.preferredSide() == 1);
+
+  bool saw_box_shift = false;
+  for (int k = 0; k < mp.N; ++k) {
+    const double ax = prob.anchors()[static_cast<std::size_t>(k + 1)].x;
+    if (ax >= 0.72 && ax <= 0.88) {
+      // Must NOT collapse to [0, 0]; must select left free passage >= +0.10 + 0.18 = +0.28 m
+      assert(b1[static_cast<std::size_t>(k)].ey_min > 0.25);
+      assert(b1[static_cast<std::size_t>(k)].ey_max > 0.45);
+      assert(b1[static_cast<std::size_t>(k)].ey_ref > 0.28);
+      saw_box_shift = true;
+    }
+  }
+  assert(saw_box_shift);
+  // Preview ramp must start shifting ey_ref > 0 well ahead of x = 0.70
+  assert(b1.front().ey_ref > 0.02);
+
+  // Next tick: even with -0.02 m sensor jitter, hysteresis must hold LEFT side (+1)!
+  const auto b2 = ext.extract(prob.anchors(), -0.02, box_on_path);
+  assert(ext.preferredSide() == 1);
+  assert(b2.front().ey_ref > 0.0);
+}
+
+void testExactPenaltyAndInfeasibilityImmunity()
+{
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.cmd_dt = 0.05;
+  mp.N = 25;
+  mp.v_min = 0.0;
+  mp.v_max = 0.22;
+  mp.omega_max = 1.0;
+  mp.a_max = 0.55;
+  mp.alpha_max = 2.0;
+  mp.corridor_slack_l1 = 120.0;
+  mp.corridor_slack_l2 = 400.0;
+
+  // 1) Feasible shifted corridor: exact penalty must keep slack == 0
+  {
+    LinearMpcController ctrl(mp, traj);
+    ctrl.setCorridorProvider([&](const std::vector<TrackPoint> &, double) {
+      std::vector<CorridorStepBound> c(static_cast<std::size_t>(mp.N));
+      for (int k = 0; k < mp.N; ++k) {
+        c[static_cast<std::size_t>(k)].ey_min = (k < 6) ? -0.30 : 0.12;
+        c[static_cast<std::size_t>(k)].ey_max = 0.50;
+        c[static_cast<std::size_t>(k)].ey_ref = (k < 6) ? 0.03 * (k + 1) : 0.18;
+      }
+      return c;
+    });
+    const auto res = ctrl.computeCycle(0.0, 0.0, 0.0, 0.15, 0.0);
+    assert(res.qp_status == QpSolution::Status::kSolved);
+    assert(res.max_corridor_slack < 1e-4);
+    assert(res.omega_cmd > 0.05);  // actively steers left into corridor
+  }
+
+  // 2) Sudden obstacle intrusion (e_y = 0, step 0 already demands e_y >= +0.25):
+  //    hard constraint would be INFEASIBLE, soft slack must stay kSolved!
+  {
+    LinearMpcController ctrl(mp, traj);
+    ctrl.setCorridorProvider([&](const std::vector<TrackPoint> &, double) {
+      std::vector<CorridorStepBound> c(static_cast<std::size_t>(mp.N));
+      for (auto & b : c) {
+        b.ey_min = 0.25;
+        b.ey_max = 0.55;
+        b.ey_ref = 0.31;
+      }
+      return c;
+    });
+    const auto res = ctrl.computeCycle(0.0, 0.0, 0.0, 0.15, 0.0);
+    assert(res.qp_status == QpSolution::Status::kSolved ||
+           res.qp_status == QpSolution::Status::kApproximate);
+    assert(res.max_corridor_slack > 0.20);
+    assert(res.omega_cmd > 0.05);
+    assert(res.constraint_violation < 1e-4);
+  }
+}
+
+void testPersistentOsqpHotUpdatesAcrossCurvature()
+{
+  auto traj = makeSCurve(1.5, 0.30, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.cmd_dt = 0.05;
+  mp.N = 25;
+  mp.v_min = 0.0;
+  mp.v_max = 0.22;
+  mp.omega_max = 1.0;
+  mp.a_max = 0.55;
+  mp.alpha_max = 2.0;
+
+  FrenetCorridorExtractor ext;
+  LinearMpcController ctrl(mp, traj);
+  ctrl.setCorridorProvider([&](const std::vector<TrackPoint> & anchors, double ey) {
+    return ext.extract(anchors, ey, [](double, double y) { return std::fabs(y) > 0.90; });
+  });
+
+  double x = 0.0, y = 0.0, yaw = 0.0, v = 0.0, w = 0.0;
+  double max_us_after_warmup = 0.0;
+  const int n_steps = 60;
+  for (int step = 0; step < n_steps; ++step) {
+    const auto res = ctrl.computeCycle(x, y, yaw, v, w);
+    assert(res.qp_status == QpSolution::Status::kSolved ||
+           res.qp_status == QpSolution::Status::kApproximate);
+    if (step > 0) {
+      max_us_after_warmup = std::max(max_us_after_warmup, res.qp_time_us);
+    }
+    v = res.v_cmd;
+    w = res.omega_cmd;
+    x += v * std::cos(yaw) * 0.05;
+    y += v * std::sin(yaw) * 0.05;
+    yaw += w * 0.05;
+  }
+
+  // Must setup OSQP workspace EXACTLY ONCE and hot-update all remaining 59 steps!
+  std::cout << "[test_frenet_corridor] persistent OSQP setup_count=" << ctrl.solverSetupCount()
+            << " hot_update_count=" << ctrl.solverHotUpdateCount()
+            << " max_hot_solve_us=" << max_us_after_warmup << "\n";
+  assert(ctrl.solverSetupCount() == 1);
+  assert(ctrl.solverHotUpdateCount() == static_cast<std::size_t>(n_steps - 1));
+}
+
+}  // namespace
+
+int main()
+{
+  testOpenHallway();
+  testOnPathCenteredBoxAndHysteresis();
+  testExactPenaltyAndInfeasibilityImmunity();
+  testPersistentOsqpHotUpdatesAcrossCurvature();
+  std::cout << "ALL FRENET CORRIDOR & PERSISTENT OSQP TESTS PASSED.\n";
+  return 0;
+}

@@ -1,0 +1,51 @@
+// ROS-free Frenet free-interval corridor extractor with spatial-temporal
+// homotopy hysteresis (V2.1 Stage A).
+#ifndef LINEAR_MPC_CONTROLLER__CONTROL__FRENET_CORRIDOR_HPP_
+#define LINEAR_MPC_CONTROLLER__CONTROL__FRENET_CORRIDOR_HPP_
+
+#include <functional>
+#include <vector>
+
+#include "linear_mpc_controller/model/differential_drive_model.hpp"
+#include "linear_mpc_controller/mpc/qp_problem.hpp"
+
+namespace linear_mpc_controller
+{
+
+struct FrenetCorridorParams
+{
+  double half_width_m = 0.75;        // cross-section scan half-width (m)
+  double scan_step_m = 0.025;        // lateral sampling resolution (m)
+  double robot_radius_m = 0.11;      // physical chassis inscribed radius (m)
+  double safety_margin_m = 0.07;     // extra clearance outside robot_radius_m (m)
+  double comfort_margin_m = 0.06;    // extra comfort offset for ey_ref inside corridor (m)
+  double ramp_slope = 0.45;          // max |d(ey_ref)/ds| spatial preview ramp (m/m)
+  double hysteresis_bonus_m = 0.08;  // temporal side-lock bonus preventing L/R chatter (m)
+};
+
+class FrenetCorridorExtractor
+{
+public:
+  using LethalQuery = std::function<bool(double x, double y)>;
+
+  explicit FrenetCorridorExtractor(const FrenetCorridorParams & params = FrenetCorridorParams{});
+
+  void setParams(const FrenetCorridorParams & params) { params_ = params; }
+  const FrenetCorridorParams & params() const { return params_; }
+  void reset() { preferred_side_ = 0; }
+  int preferredSide() const { return preferred_side_; }
+
+  /// Extract N corridor bounds for anchors[1..N] (anchors has size N + 1).
+  std::vector<CorridorStepBound> extract(
+    const std::vector<TrackPoint> & anchors,
+    double current_ey,
+    const LethalQuery & is_lethal);
+
+private:
+  FrenetCorridorParams params_;
+  int preferred_side_ = 0;  // +1 left bypass, -1 right bypass, 0 open/uncommitted
+};
+
+}  // namespace linear_mpc_controller
+
+#endif  // LINEAR_MPC_CONTROLLER__CONTROL__FRENET_CORRIDOR_HPP_

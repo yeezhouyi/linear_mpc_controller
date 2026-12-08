@@ -1,0 +1,55 @@
+{
+  "absolute": false,
+  "all_succeeded": true,
+  "slam_mission_start": [
+    0.0,
+    0.0,
+    -0.527
+  ],
+  "waypoints": [
+    {
+      "wp": 1,
+      "goal_map": [
+        1.1999,
+        -0.011,
+        -0.527
+      ],
+      "plan_pts": 17,
+      "plan_len_m": 1.2,
+      "status": "SUCCEEDED",
+      "elapsed_s": 9.61,
+      "slam_start_map": [
+        0.0,
+        0.0,
+        -0.527
+      ],
+      "slam_end_map": [
+        1.1978,
+        -0.0014,
+        0.589
+      ],
+      "ekf_start": [
+        0.0,
+        0.0,
+        -0.527
+      ],
+      "ekf_end": [
+        1.1979,
+        -0.0187,
+        0.788
+      ],
+      "raw_odom_start": [
+        1.186,
+        -0.0355,
+        0.196
+      ],
+      "raw_odom_end": [
+        2.3836,
+        -0.0162,
+        4.293
+      ],
+      "slam_endpoint_err_mm": 9.89,
+      "slam_yaw_err_deg": 1.115
+    }
+  ]
+}
