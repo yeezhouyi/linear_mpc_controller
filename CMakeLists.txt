@@ -24,7 +24,27 @@ find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 # set OFF only for OSQP-free python-core builds.
 option(LINEAR_MPC_WITH_OSQP "Enable OSQP-backed QP solver" ON)
 if(LINEAR_MPC_WITH_OSQP)
-  find_package(osqp REQUIRED)
+  # Prefer the ROS vendor package (ros-<distro>-osqp-vendor provides osqp::osqp).
+  # If it is absent, an OSQP 0.6.x installed by hand still works as long as its
+  # CMake config directory is passed explicitly with -Dosqp_DIR=...
+  find_package(osqp QUIET)
+  if(NOT osqp_FOUND)
+    message(FATAL_ERROR
+      "\n"
+      "  OSQP was not found, but LINEAR_MPC_WITH_OSQP is ON.\n"
+      "  The C++ solver backend needs the OSQP 0.6.x classic C API.\n"
+      "\n"
+      "  Fix with one of:\n"
+      "    A) ROS vendor package (recommended):\n"
+      "         sudo apt install ros-$ENV{ROS_DISTRO}-osqp-vendor\n"
+      "    B) An existing local OSQP build:\n"
+      "         colcon build --packages-select linear_mpc_controller \\\n"
+      "           --cmake-args -DCMAKE_BUILD_TYPE=Release \\\n"
+      "                        -Dosqp_DIR=/path/to/osqp_install/lib/cmake/osqp\n"
+      "    C) OSQP-free core only (controller falls back to a stub solver\n"
+      "       that never solves, so this is for model/unit tests only):\n"
+      "         -DLINEAR_MPC_WITH_OSQP=OFF\n")
+  endif()
   add_definitions(-DLINEAR_MPC_HAVE_OSQP=1)
 endif()
 
