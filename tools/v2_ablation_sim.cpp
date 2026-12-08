@@ -369,7 +369,8 @@ Metrics runEpisode(const std::string & path_kind, Tier tier)
 // latency.  With ~190 samples a "p99" is also only the second slowest sample,
 // i.e. a single scheduling hiccup, which is not a meaningful gate on a shared
 // machine.  Cold start and the 99th percentile are therefore reported as
-// information, and the gate uses the steady-state p95.
+// information; the gate checks steady-state p50 (< 500 us) with a loose p95
+// (< 1500 us) tail bound.
 struct QpTimingStats
 {
   double cold_start_us = 0.0;
@@ -638,8 +639,7 @@ int main()
             << cg.guarded_qp.steady_p50_us << " | "
             << cg.guarded_qp.steady_p95_us << " | "
             << cg.guarded_qp.steady_p99_us << " |\n";
-  std::cout << "| steady-state samples | | | | | "
-            << cg.guarded_qp.steady_samples << " | | | |\n";
+  std::cout << "G5 steady-state QP samples: " << cg.guarded_qp.steady_samples << "\n";
 
   if (!cg.unguarded_collided ||
       cg.guarded_min_clearance_mm < 40.0 ||
@@ -650,7 +650,7 @@ int main()
       cg.guarded_qp.steady_p50_us >= 500.0 ||
       cg.guarded_qp.steady_p95_us >= 1500.0)
   {
-    std::cerr << "FAIL: G5 corridor box-bypass gate not met (steady-state p95 gate; cold start and p99 are informational)\n";
+    std::cerr << "FAIL: G5 corridor box-bypass gate not met (steady-state p50 < 500 us, p95 < 1500 us; cold start and p99 are informational)\n";
     all_gates_pass = false;
   }
 

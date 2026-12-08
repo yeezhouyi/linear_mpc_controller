@@ -42,62 +42,10 @@ bash scripts/sync_wsl_windows.sh all   # git push main + 镜像交接件到 Wind
 - `outputs/ppo_residual/`：本地便利副本（.gitignore 忽略）；权威可复现 checkpoint + run_config 在 `results/eval_residual_c8_iter2/train_seed_0/`（git 跟踪）；
 - `交接文档.md`（Windows 项目根）：跨执行线单一事实源，逐轮 R 日志回写。
 
-## Build and OSQP reproducibility
+## C++ / OSQP 构建与实车复现
 
-Release build with the C++ solver enabled. This is the configuration every
-Group 1-5 real-car number in `eval/realcar_v2/REALCAR_V2_REPORT.md` was produced
-with:
+完整的 Release 构建参数（`-Dosqp_DIR` / `osqp-vendor` 回退）、CTest / `v2_ablation_sim` 计时门禁说明与实车启动命令，统一维护在根目录 [`README.md` — Build and OSQP reproducibility](../README.md#build-and-osqp-reproducibility)，避免双份文档分叉。
 
-```bash
-source /opt/ros/humble/setup.bash
-colcon build --packages-select linear_mpc_controller --cmake-args \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -Dosqp_DIR=/path/to/osqp_install/lib/cmake/osqp
-```
-
-- `Release` matters. A Debug build of the Eigen/OSQP path is 5-10x slower and the
-  timing figures become meaningless.
-- `-Dosqp_DIR` is only needed when the ROS vendor package is absent. With
-  `ros-$ROS_DISTRO-osqp-vendor` installed, `find_package(osqp)` resolves it and the
-  flag can be dropped. `CMakeLists.txt` now fails with an actionable message when
-  neither is available.
-- The C++ backend needs the OSQP **0.6.x** classic C API (`osqp_setup`,
-  `osqp_solve`, `info->status_val`). OSQP 1.x is not API compatible.
-
-Tests:
-
-```bash
-ctest --test-dir build/linear_mpc_controller --output-on-failure   # 21 tests
-./build/linear_mpc_controller/v2_ablation_sim                      # A0-A3 + Group 5 gate
-python3 -m pytest eval/test_eval_tools.py -q                       # 4 tests
-```
-
-- `controller_parity` needs the Python `osqp` package
-  (`pip install "osqp>=1,<2"`). It cross-checks the C++ solver against the Python
-  `OsqpQp`. Without it the test fails with `No module named 'osqp'`, which is an
-  environment issue, not a code regression.
-- `v2_ablation_sim` prints cold start and steady-state p50/p95/p99. The realtime
-  gate is two-sided and deliberately machine-robust:
-  **steady-state p50 < 500 us** (the regression detector, since the median barely
-  moves between machines) and **steady-state p95 < 1500 us** (a loose sanity
-  bound on the tail). The cold-start cycle (the single `osqp_setup()`) and p99 are
-  informational only. Measured spread with roughly 190 samples: p50 stays inside
-  260-305 us on both a desktop WSL2 machine and a 4-core VM, while p95 ranges
-  876-1067 us and p99 ranges 997-1584 us purely from OS scheduling. A p99 gate on
-  that basis is a false-negative generator: it rejected a good build 3 times out
-  of 4 on the desktop. A real regression does move the median, so gating on p50
-  still catches one.
-
-Real-car launch:
-
-```bash
-export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888   # the car joins over Wi-Fi UDP
-ros2 launch linear_mpc_controller leap_realcar_v2_slam_nav2.launch.py
-```
-
-Restart the stack before each run: `controller_server`'s tf2 buffer freezes after
-roughly 7-8 minutes of uptime, after which every `FollowPath` aborts with a stale
-robot pose TF. Details and the second launch pitfall are in
-`eval/realcar_v2/REALCAR_V2_REPORT.md`.
+WSL2 工作空间补充注意：
+- 本机若存在 `worktrees/linear_mpc_t07` 等额外 git worktree，在 `~/ros2_ws` 下执行 `colcon build` 时务必加上 `--base-paths src`，避免同名包冲突；
+- 实车运行前须重启 Nav2 栈（防 `controller_server` tf2 缓冲区在运行 7–8 分钟后冻结），详见 `eval/realcar_v2/REALCAR_V2_REPORT.md`。
