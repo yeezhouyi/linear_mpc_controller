@@ -18,7 +18,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: core unit tests (no ROS)
         run: |
-          python3 -m pytest mpc_core trajectory_tools benchmark_tools mpc_rl_env system_identification test -o addopts= -q
+          python3 -m pytest mpc_core trajectory_tools benchmark_tools mpc_rl_env system_identification test eval/test_eval_tools.py -o addopts= -q
 
   colcon-build:
     runs-on: ubuntu-latest
@@ -39,6 +39,7 @@ jobs:
         run: |
           source /opt/ros/jazzy/setup.bash
           source /tmp/mpc-ci-venv/bin/activate
-          colcon build --packages-select linear_mpc_controller --cmake-args -DPython3_EXECUTABLE=/tmp/mpc-ci-venv/bin/python3
+          colcon build --packages-select linear_mpc_controller --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DPython3_EXECUTABLE=/tmp/mpc-ci-venv/bin/python3
           colcon test --packages-select linear_mpc_controller
           colcon test-result --verbose
+          ./build/linear_mpc_controller/v2_ablation_sim --ci-mode
