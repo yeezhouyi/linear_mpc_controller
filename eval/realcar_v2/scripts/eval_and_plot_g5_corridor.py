@@ -90,7 +90,7 @@ def main():
     ax1.set_ylabel("Lateral Y (m)")
     ax1.set_title(
         f"Group 5 Real-Car C++17 OSQP Soft-Corridor Local Obstacle Avoidance\n"
-        f"Min Chassis Clearance = {min_edge_mm:.1f} mm | ICP Endpoint Err = {icp_end_err_mm:.1f} mm / {icp_yaw_err_deg:.2f}掳"
+        f"Min Chassis Clearance = {min_edge_mm:.1f} mm | ICP Endpoint Err = {icp_end_err_mm:.1f} mm / {icp_yaw_err_deg:.2f} deg"
     )
     ax1.grid(True, alpha=0.3)
     ax1.legend(loc="upper right", fontsize=8.5)
