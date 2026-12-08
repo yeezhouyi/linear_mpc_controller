@@ -310,10 +310,15 @@ class MpcDiagnostics:
     qp_time_us: int = 0
     qp_objective: float = 0.0
     constraint_violation: float = 0.0   # max |violation| of hard bounds (<=0 -> none)
+    qp_raw_status: str = ""
+    qp_max_violation: float = float("nan")
+    qp_has_certificate: bool = False
     clamped: bool = False          # output passed through the safety clamp
     fallback_used: bool = False
     fallback_stage: int = 0        # 0 none, 1 degrade speed, 2 zero/hold, 3 emergency
     cmd_vel: tuple = (0.0, 0.0)    # final (v_cmd, omega_cmd)
+    a0: float = 0.0                # first accepted acceleration input
+    alpha0: float = 0.0            # first accepted angular acceleration input
     e_ref: tuple = (0.0, 0.0, 0.0, 0.0)  # error state used this cycle
     accepted_arc: float = 0.0       # A5.1 baseline after this cycle (fwd-only)
     in_probation: bool = False      # A4.2 probation active (completion refused)

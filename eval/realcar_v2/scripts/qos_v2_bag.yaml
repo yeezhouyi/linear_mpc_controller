@@ -1,0 +1,25 @@
+/scan:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 20
+/imu:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50
+/odom:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50
+/imu/calibrated:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50
+/odometry/filtered:
+  reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 50

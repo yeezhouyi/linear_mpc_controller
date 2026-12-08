@@ -24,7 +24,27 @@ find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 # set OFF only for OSQP-free python-core builds.
 option(LINEAR_MPC_WITH_OSQP "Enable OSQP-backed QP solver" ON)
 if(LINEAR_MPC_WITH_OSQP)
-  find_package(osqp REQUIRED)
+  # Prefer the ROS vendor package (ros-<distro>-osqp-vendor provides osqp::osqp).
+  # If it is absent, an OSQP 0.6.x installed by hand still works as long as its
+  # CMake config directory is passed explicitly with -Dosqp_DIR=...
+  find_package(osqp QUIET)
+  if(NOT osqp_FOUND)
+    message(FATAL_ERROR
+      "\n"
+      "  OSQP was not found, but LINEAR_MPC_WITH_OSQP is ON.\n"
+      "  The C++ solver backend needs the OSQP 0.6.x classic C API.\n"
+      "\n"
+      "  Fix with one of:\n"
+      "    A) ROS vendor package (recommended):\n"
+      "         sudo apt install ros-$ENV{ROS_DISTRO}-osqp-vendor\n"
+      "    B) An existing local OSQP build:\n"
+      "         colcon build --packages-select linear_mpc_controller \\\n"
+      "           --cmake-args -DCMAKE_BUILD_TYPE=Release \\\n"
+      "                        -Dosqp_DIR=/path/to/osqp_install/lib/cmake/osqp\n"
+      "    C) OSQP-free core only (controller falls back to a stub solver\n"
+      "       that never solves, so this is for model/unit tests only):\n"
+      "         -DLINEAR_MPC_WITH_OSQP=OFF\n")
+  endif()
   add_definitions(-DLINEAR_MPC_HAVE_OSQP=1)
 endif()
 
@@ -33,6 +53,10 @@ add_library(linear_mpc_core
   src/mpc/fallback_policy.cpp
   src/mpc/qp_problem.cpp
   src/mpc/linear_mpc.cpp
+  src/control/delay_predictor.cpp
+  src/control/yaw_dob.cpp
+  src/control/terminal_docking.cpp
+  src/control/frenet_corridor.cpp
 )
 # B6B: a static core linked into a SHARED pluginlib needs PIC, otherwise the
 # linker fails with "relocation R_X86_64_PC32 ... recompile with -fPIC".
@@ -102,6 +126,15 @@ if(BUILD_TESTING)
     add_executable(test_qp_cycle test/test_qp_cycle.cpp)
     target_link_libraries(test_qp_cycle PRIVATE linear_mpc_core)
     add_test(NAME qp_cycle COMMAND test_qp_cycle)
+    add_executable(test_qp_timeout test/test_qp_timeout.cpp)
+    target_link_libraries(test_qp_timeout PRIVATE linear_mpc_core)
+    add_test(NAME qp_timeout COMMAND test_qp_timeout)
+    add_executable(controller_parity_dump tools/controller_parity_dump.cpp)
+    target_link_libraries(controller_parity_dump PRIVATE linear_mpc_core)
+    add_test(NAME controller_parity
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_controller_parity.py
+        $<TARGET_FILE:controller_parity_dump>)
     add_executable(test_qp_golden test/test_qp_golden.cpp)
     target_compile_definitions(test_qp_golden PRIVATE
       GOLDEN_FILE="${CMAKE_CURRENT_SOURCE_DIR}/test/golden_qp_vectors.txt")
@@ -112,7 +145,19 @@ if(BUILD_TESTING)
     add_executable(test_reacquire_behavior test/test_reacquire_behavior.cpp)
     target_link_libraries(test_reacquire_behavior PRIVATE linear_mpc_core)
     add_test(NAME reacquire_behavior COMMAND test_reacquire_behavior)
+    add_executable(test_frenet_corridor test/test_frenet_corridor.cpp)
+    target_link_libraries(test_frenet_corridor PRIVATE linear_mpc_core)
+    add_test(NAME frenet_corridor COMMAND test_frenet_corridor)
+    add_executable(v2_ablation_sim tools/v2_ablation_sim.cpp)
+    target_link_libraries(v2_ablation_sim PRIVATE linear_mpc_core)
   endif()
+  add_executable(test_firmware_v2 firmware/leap_e8_v2/tests/test_firmware_v2.cpp)
+  target_include_directories(test_firmware_v2 PRIVATE firmware/leap_e8_v2/include)
+  add_test(NAME firmware_v2_math COMMAND test_firmware_v2)
+
+  add_executable(test_v2_control_modules test/test_v2_control_modules.cpp)
+  target_link_libraries(test_v2_control_modules PRIVATE linear_mpc_core)
+  add_test(NAME v2_control_modules COMMAND test_v2_control_modules)
 endif()
 
 # ---- ROS2 nodes (only under colcon/ament) ----
@@ -121,8 +166,10 @@ if(ament_cmake_FOUND)
   find_package(rclcpp REQUIRED)
   find_package(rclcpp_lifecycle REQUIRED)
   find_package(std_msgs REQUIRED)
+  find_package(sensor_msgs REQUIRED)
   find_package(nav_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
+  find_package(visualization_msgs REQUIRED)
 
   add_executable(linear_mpc_node ros2/linear_mpc_node.cpp ros2/trajectory_adapter.cpp)
   target_include_directories(linear_mpc_node PRIVATE include ros2)
@@ -147,6 +194,14 @@ if(ament_cmake_FOUND)
   ament_target_dependencies(velocity_arbiter_node rclcpp geometry_msgs)
   install(TARGETS velocity_arbiter_node DESTINATION lib/${PROJECT_NAME})
 
+  add_executable(imu_bias_node ros2/imu_bias_node.cpp)
+  ament_target_dependencies(imu_bias_node rclcpp sensor_msgs)
+  install(TARGETS imu_bias_node DESTINATION lib/${PROJECT_NAME})
+
+  add_executable(safety_mux_node ros2/safety_mux_node.cpp)
+  ament_target_dependencies(safety_mux_node rclcpp geometry_msgs nav_msgs sensor_msgs)
+  install(TARGETS safety_mux_node DESTINATION lib/${PROJECT_NAME})
+
   # ---- B6B: Nav2 controller_server plugin -----------------------------
   find_package(nav2_core REQUIRED)
   find_package(pluginlib REQUIRED)
@@ -161,7 +216,7 @@ if(ament_cmake_FOUND)
   target_include_directories(linear_mpc_nav2_controller PRIVATE include ros2)
   target_link_libraries(linear_mpc_nav2_controller linear_mpc_core)
   ament_target_dependencies(linear_mpc_nav2_controller
-    rclcpp nav2_core nav2_util nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs)
+    rclcpp nav2_core nav2_util nav2_costmap_2d pluginlib tf2_ros geometry_msgs nav_msgs visualization_msgs)
   pluginlib_export_plugin_description_file(nav2_core linear_mpc_nav2_controller.xml)
   install(TARGETS linear_mpc_nav2_controller
     LIBRARY DESTINATION lib

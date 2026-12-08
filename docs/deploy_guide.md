@@ -41,3 +41,11 @@ bash scripts/sync_wsl_windows.sh all   # git push main + 镜像交接件到 Wind
 - `results/`：每次运行一个子目录（VERDICT.md + eval 明细 + train log），全部 git 跟踪；
 - `outputs/ppo_residual/`：本地便利副本（.gitignore 忽略）；权威可复现 checkpoint + run_config 在 `results/eval_residual_c8_iter2/train_seed_0/`（git 跟踪）；
 - `交接文档.md`（Windows 项目根）：跨执行线单一事实源，逐轮 R 日志回写。
+
+## C++ / OSQP 构建与实车复现
+
+完整的 Release 构建参数（`-Dosqp_DIR` / `osqp-vendor` 回退）、CTest / `v2_ablation_sim` 计时门禁说明与实车启动命令，统一维护在根目录 [`README.md` — Build and OSQP reproducibility](../README.md#build-and-osqp-reproducibility)，避免双份文档分叉。
+
+WSL2 工作空间补充注意：
+- 本机若存在 `worktrees/linear_mpc_t07` 等额外 git worktree，在 `~/ros2_ws` 下执行 `colcon build` 时务必加上 `--base-paths src`，避免同名包冲突；
+- 实车运行前须重启 Nav2 栈（防 `controller_server` tf2 缓冲区在运行 7–8 分钟后冻结），详见 `eval/realcar_v2/REALCAR_V2_REPORT.md`。

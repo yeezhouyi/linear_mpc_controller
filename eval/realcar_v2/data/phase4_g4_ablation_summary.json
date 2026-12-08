@@ -1,0 +1,102 @@
+{
+  "A0": {
+    "sign": 1,
+    "status": "ABORTED",
+    "elapsed_s": 4.29,
+    "active_dur_s": 2.6,
+    "icp_scans": 72,
+    "icp_accepted": 71,
+    "icp_rejected": 0,
+    "icp_ref_end_ok": true,
+    "icp_end_base_m_m_deg": [
+      0.1711,
+      0.0451,
+      13.71
+    ],
+    "icp_end_err_mm": 909.76,
+    "icp_yaw_err_deg": 13.71,
+    "icp_crosstrack_rmse_mm": 9.2,
+    "icp_crosstrack_max_mm": 26.46,
+    "ekf_end_err_mm": 914.46,
+    "ekf_yaw_err_deg": 14.102,
+    "ekf_crosstrack_rmse_mm": 2.65,
+    "peak_v_nav": 0.22,
+    "peak_w_nav": 0.4585,
+    "w_rms_diff": 0.0477
+  },
+  "A1": {
+    "sign": -1,
+    "status": "TIMEOUT_CANCELED",
+    "elapsed_s": 19.2,
+    "active_dur_s": 18.0,
+    "icp_scans": 220,
+    "icp_accepted": 219,
+    "icp_rejected": 0,
+    "icp_ref_end_ok": true,
+    "icp_end_base_m_m_deg": [
+      0.9024,
+      -0.2692,
+      -10.344
+    ],
+    "icp_end_err_mm": 148.02,
+    "icp_yaw_err_deg": 10.344,
+    "icp_crosstrack_rmse_mm": 4.99,
+    "icp_crosstrack_max_mm": 11.11,
+    "ekf_end_err_mm": 159.04,
+    "ekf_yaw_err_deg": 10.65,
+    "ekf_crosstrack_rmse_mm": 13.76,
+    "peak_v_nav": 0.2136,
+    "peak_w_nav": 0.2177,
+    "w_rms_diff": 0.0074
+  },
+  "A2": {
+    "sign": -1,
+    "status": "SUCCEEDED",
+    "elapsed_s": 10.28,
+    "active_dur_s": 8.75,
+    "icp_scans": 79,
+    "icp_accepted": 78,
+    "icp_rejected": 0,
+    "icp_ref_end_ok": true,
+    "icp_end_base_m_m_deg": [
+      1.0585,
+      -0.2564,
+      0.015
+    ],
+    "icp_end_err_mm": 25.05,
+    "icp_yaw_err_deg": 0.015,
+    "icp_crosstrack_rmse_mm": 11.17,
+    "icp_crosstrack_max_mm": 33.77,
+    "ekf_end_err_mm": 9.23,
+    "ekf_yaw_err_deg": 0.353,
+    "ekf_crosstrack_rmse_mm": 6.48,
+    "peak_v_nav": 0.206,
+    "peak_w_nav": 0.6125,
+    "w_rms_diff": 0.0473
+  },
+  "A3": {
+    "sign": -1,
+    "status": "SUCCEEDED",
+    "elapsed_s": 9.94,
+    "active_dur_s": 8.55,
+    "icp_scans": 116,
+    "icp_accepted": 115,
+    "icp_rejected": 0,
+    "icp_ref_end_ok": true,
+    "icp_end_base_m_m_deg": [
+      1.0494,
+      -0.2692,
+      -0.942
+    ],
+    "icp_end_err_mm": 10.87,
+    "icp_yaw_err_deg": 0.942,
+    "icp_crosstrack_rmse_mm": 13.81,
+    "icp_crosstrack_max_mm": 28.49,
+    "ekf_end_err_mm": 7.46,
+    "ekf_yaw_err_deg": 0.813,
+    "ekf_crosstrack_rmse_mm": 3.24,
+    "peak_v_nav": 0.1826,
+    "peak_w_nav": 0.6077,
+    "w_rms_diff": 0.08
+  }
+}
