@@ -126,6 +126,42 @@ void testOnPathCenteredBoxAndHysteresis()
   assert(b2.front().ey_ref > 0.0);
 }
 
+void testNarrowSqueezeAndReset()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.07;  // r_safe = 0.18, min_pass_width = 0.24
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.6, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.25);
+
+  // Squeeze passage on the right: y in [-0.30, -0.12] (width 0.18 m < min_pass_width)
+  auto narrow_gap = [](double x, double y) {
+    if (x >= 0.50 && x <= 0.90) {
+      return !(y >= -0.30 && y <= -0.12);
+    }
+    return std::fabs(y) > 0.70;
+  };
+
+  const auto bounds = ext.extract(prob.anchors(), 0.0, narrow_gap);
+  assert(static_cast<int>(bounds.size()) == mp.N);
+  assert(ext.preferredSide() == -1);
+  for (const auto & b : bounds) {
+    assert(std::isfinite(b.ey_min));
+    assert(std::isfinite(b.ey_max));
+    assert(std::isfinite(b.ey_ref));
+    assert(b.ey_min <= b.ey_max + 1e-9);
+  }
+
+  ext.reset();
+  assert(ext.preferredSide() == 0);
+}
+
 void testExactPenaltyAndInfeasibilityImmunity()
 {
   auto traj = makeStraight(1.8, 0.18);
@@ -231,6 +267,7 @@ int main()
 {
   testOpenHallway();
   testOnPathCenteredBoxAndHysteresis();
+  testNarrowSqueezeAndReset();
   testExactPenaltyAndInfeasibilityImmunity();
   testPersistentOsqpHotUpdatesAcrossCurvature();
   std::cout << "ALL FRENET CORRIDOR & PERSISTENT OSQP TESTS PASSED.\n";

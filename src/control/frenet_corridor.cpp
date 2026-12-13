@@ -11,6 +11,8 @@ namespace linear_mpc_controller
 FrenetCorridorExtractor::FrenetCorridorExtractor(const FrenetCorridorParams & params)
 : params_(params)
 {
+  free_intervals_.reserve(32);
+  candidates_.reserve(32);
 }
 
 std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
@@ -45,7 +47,7 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
     const double ny =  tx;
 
     // 1) Sample lateral cross-section with 3-point longitudinal footprint check
-    std::vector<std::pair<double, double>> free_intervals;
+    free_intervals_.clear();
     bool in_free = false;
     double seg_start = -actual_half_w;
 
@@ -66,30 +68,30 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       } else if (in_free) {
         in_free = false;
         const double seg_end = d - 0.5 * step;
-        free_intervals.emplace_back(seg_start, seg_end);
+        free_intervals_.emplace_back(seg_start, seg_end);
       }
     }
     if (in_free) {
-      free_intervals.emplace_back(seg_start, actual_half_w);
+      free_intervals_.emplace_back(seg_start, actual_half_w);
     }
 
     // 2) Filter passable intervals (fallback to widest interval if squeezed)
-    std::vector<std::pair<double, double>> candidates;
-    for (const auto & iv : free_intervals) {
+    candidates_.clear();
+    for (const auto & iv : free_intervals_) {
       if ((iv.second - iv.first) >= min_pass_width) {
-        candidates.push_back(iv);
+        candidates_.push_back(iv);
       }
     }
-    if (candidates.empty() && !free_intervals.empty()) {
+    if (candidates_.empty() && !free_intervals_.empty()) {
       auto widest = *std::max_element(
-        free_intervals.begin(), free_intervals.end(),
+        free_intervals_.begin(), free_intervals_.end(),
         [](const auto & lhs, const auto & rhs) {
           return (lhs.second - lhs.first) < (rhs.second - rhs.first);
         });
-      candidates.push_back(widest);
+      candidates_.push_back(widest);
     }
 
-    if (candidates.empty()) {
+    if (candidates_.empty()) {
       out[static_cast<std::size_t>(k)].ey_min = guide_ey;
       out[static_cast<std::size_t>(k)].ey_max = guide_ey;
       out[static_cast<std::size_t>(k)].ey_ref = guide_ey;
@@ -98,9 +100,9 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
 
     // 3) Spatial continuity + homotopy hysteresis interval selection
     double best_cost = std::numeric_limits<double>::infinity();
-    std::pair<double, double> chosen = candidates.front();
+    std::pair<double, double> chosen = candidates_.front();
 
-    for (const auto & iv : candidates) {
+    for (const auto & iv : candidates_) {
       const double width = iv.second - iv.first;
       double c_lo = iv.first + r_safe;
       double c_hi = iv.second - r_safe;
