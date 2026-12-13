@@ -5,6 +5,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -16,6 +17,7 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration("use_sim_time")
     linear_sign = LaunchConfiguration("linear_sign")
     angular_sign = LaunchConfiguration("angular_sign")
+    gyro_scale_factor = LaunchConfiguration("gyro_scale_factor")
 
     return LaunchDescription([
         SetEnvironmentVariable("RMW_IMPLEMENTATION", "rmw_cyclonedds_cpp"),
@@ -23,6 +25,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("linear_sign", default_value="1.0"),
         DeclareLaunchArgument("angular_sign", default_value="1.0"),
+        DeclareLaunchArgument("gyro_scale_factor", default_value="1.0"),
 
         Node(
             package="tf2_ros",
@@ -48,6 +51,7 @@ def generate_launch_description():
             parameters=[{
                 "use_sim_time": use_sim_time,
                 "calibration_duration_s": 2.0,
+                "gyro_scale_factor": ParameterValue(gyro_scale_factor, value_type=float),
             }],
         ),
 

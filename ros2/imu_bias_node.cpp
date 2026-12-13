@@ -19,6 +19,7 @@ public:
     declare_parameter("gyro_z_variance", 2.5e-4);
     declare_parameter("gyro_xy_variance", 1.0e-3);
     declare_parameter("accel_variance", 0.04);
+    declare_parameter("gyro_scale_factor", 1.0);
 
     input_topic_ = get_parameter("input_topic").as_string();
     output_topic_ = get_parameter("output_topic").as_string();
@@ -26,6 +27,14 @@ public:
     gyro_z_var_ = get_parameter("gyro_z_variance").as_double();
     gyro_xy_var_ = get_parameter("gyro_xy_variance").as_double();
     accel_var_ = get_parameter("accel_variance").as_double();
+    gyro_scale_factor_ = get_parameter("gyro_scale_factor").as_double();
+    if (!std::isfinite(gyro_scale_factor_) || gyro_scale_factor_ <= 0.0) {
+      RCLCPP_WARN(
+        get_logger(),
+        "Invalid gyro_scale_factor=%.6f; resetting to 1.0",
+        gyro_scale_factor_);
+      gyro_scale_factor_ = 1.0;
+    }
 
     auto sensor_qos = rclcpp::SensorDataQoS();
     pub_ = create_publisher<sensor_msgs::msg::Imu>(output_topic_, sensor_qos);
@@ -35,8 +44,8 @@ public:
 
     RCLCPP_INFO(
       get_logger(),
-      "imu_bias_node listening on %s -> %s (cal=%.2fs)",
-      input_topic_.c_str(), output_topic_.c_str(), cal_duration_s_);
+      "imu_bias_node listening on %s -> %s (cal=%.2fs, gyro_scale_factor=%.6f)",
+      input_topic_.c_str(), output_topic_.c_str(), cal_duration_s_, gyro_scale_factor_);
   }
 
 private:
@@ -86,7 +95,7 @@ private:
     sensor_msgs::msg::Imu out = *msg;
     out.angular_velocity.x -= bias_x_;
     out.angular_velocity.y -= bias_y_;
-    out.angular_velocity.z -= bias_z_;
+    out.angular_velocity.z = gyro_scale_factor_ * (out.angular_velocity.z - bias_z_);
 
     // Orientation from un-fused IMU stays marked invalid; gyro & accel covariances valid.
     out.orientation_covariance.fill(0.0);
@@ -111,6 +120,7 @@ private:
   double gyro_z_var_ = 2.5e-4;
   double gyro_xy_var_ = 1.0e-3;
   double accel_var_ = 0.04;
+  double gyro_scale_factor_ = 1.0;
 
   bool cal_started_ = false;
   bool calibrated_ = false;
