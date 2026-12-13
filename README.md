@@ -4,7 +4,7 @@
 
 面向差速移动机器人的 **C++17 持久化 OSQP 线性时变 MPC 局部规控器**（ROS 2 / Nav2 控制器插件 + Python 参考核心双实现）。项目覆盖从运动学建模、投影接受门/重捕获、延迟补偿、角速度扰动观测器（Yaw DOB）、两段式末端停靠（Terminal Docking）到 **`local_costmap` 实时 $L_1+L_2$ 软走廊动态绕障**的完整链路，并已在真实差速小车（LEAP_ROS：ESP32-S3 + 霍尔编码器 + 6-DoF IMU + 360° 2D LiDAR，ROS 2 Humble + EKF + `slam_toolbox` + Nav2）上完成 **Group 1–5 闭环实车验收**，全部实车指标由 2D LiDAR Point-to-Line ICP 真值（0 拒识帧）与物理尺测量交叉核验。
 
-- **实时求解性能**：OSQP 求解器持久化热更新（固定 CSC 稀疏模板，首拍 1 次 `osqp_setup()`，后续零 workspace 重分配），在 WSL2 与 4 核 Humble VM 上实测稳态求解中位数 **`p50 = 249–359 us`**（20 Hz / 50 ms 控制周期内占比 `< 1%`）。
+- **实时求解性能**：OSQP 求解器持久化热更新（固定 CSC 稀疏模板，首拍 1 次 `osqp_setup()`，后续零 workspace 重分配）+ 零堆分配走廊提取器，在 WSL2 与 4 核 Humble VM 上实测稳态求解中位数 **`p50 = 249–359 us`**（20 Hz / 50 ms 控制周期内占比 `< 1%`）。
 - **端到端验证体系**：`21/21` CTest 跨语言/行为回归测试 + `4/4` Python 评估单测 + `v2_ablation_sim` 物理闭环门禁 + 实车 Group 1–5 真值实验（完整报告见 [`eval/realcar_v2/REALCAR_V2_REPORT.md`](eval/realcar_v2/REALCAR_V2_REPORT.md)）。
 
 ---
@@ -12,6 +12,8 @@
 ## 实车动态走廊绕障（Group 5 真值对比）
 
 全局参考刻意下发**直接穿过实体障碍箱的直线路径**（`--allow-on-path-obstacle`），完全排除全局重规划介入，100% 由局部 `LinearMpcNav2Controller` 动态走廊软约束 QP 自主完成侧向绕障、贴边避让与回轨停靠（2D LiDAR ICP `ref_pose` 无累积漂移真值）：
+
+<!-- TODO(media): 补录实车绕障 + RViz /corridor_markers 画中画视频后，在此插入 GIF 预览 -->
 
 | G5-a：障碍前缘 `0.81 m`（右绕，最小净距 **`76.97 mm`**，复现仿真 `79.43 mm`） | G5-b：障碍前缘 `0.69 m`（左绕，最小净距 **`55.53 mm`**，终点误差 `28.7 mm / 2.12°`） |
 |---|---|
@@ -58,15 +60,15 @@ flowchart LR
 ## 核心算法与工程贡献
 
 - **OSQP 求解器持久化热更新与步长解耦软走廊 QP**：固定 CSC 稀疏结构模板确保直道（$\kappa=0$）与弯道（$\kappa\neq 0$）切换免去重复 `osqp_setup()`；支持 `Ts = 0.10 s / cmd_dt = 0.05 s / N = 25` 步长解耦前瞻；采用跨步 3 步包络池化配点施加 $L_1+L_2$ 软走廊约束，关闭走廊时与原始 `2N` 变量 / `8N` 约束逐比特兼容。
-- **全截面连通自由区间 + 同伦迟滞走廊提取器**：含车体前后纵向包络（`±r_lon`）与 `8 cm` 选边迟滞奖励，解决正中障碍箱前 $d=0$ 锁死、左右跳变及车尾提前回切擦碰箱角问题，10 Hz 发布 `/corridor_markers` 供 RViz 实时观测。
+- **全截面连通自由区间 + 同伦迟滞走廊提取器**：含车体前后纵向包络（`±r_lon`）与 `8 cm` 选边迟滞奖励，内部缓冲零堆分配复用，解决正中障碍箱前 $d=0$ 锁死、左右跳变及车尾提前回切擦碰箱角问题，10 Hz 发布 `/corridor_markers` 供 RViz 实时观测。
 - **实车动力学补偿与系统辨识**：固件 V2.1 统一 REP-103 与 `50 Hz` 稳态遥测；标定轮径/轮距与执行器滞后，串联 `KinematicDelayPredictor`、`YawDisturbanceObserver` 与两段式 `TerminalDocking`，将实车 S 弯终点误差从 `909.76 mm` 降至 `10.87 mm`。
 - **折返路径投影门、重捕获状态机与跨语言一致性**：`NORMAL → SEEKING → PROBATION → NORMAL` 统一策略模块与 `projection_parity`、`controller_parity`、`qp_golden` 等 `21/21` CTest 逐记录核对。
 
 ---
 
-## 离线基准与仿真回归基线
+## 离线基准、横向对比与仿真回归基线
 
-同套算法保留 Python 参考核心（`mpc_core/`，numpy dense ADMM）与 C++/OSQP 实时核心双实现，离线与 Gazebo 基线档案完整归档：
+同套算法保留 Python 参考核心（`mpc_core/`，numpy dense ADMM）与 C++/OSQP 实时核心双实现，离线与 Gazebo 基线档案完整归档（索引见 [`results/README.md`](results/README.md)）：
 
 ### 离线演示与折返投影对照
 
@@ -74,19 +76,29 @@ flowchart LR
 |---|---|
 | ![参考核心 MPC 闭环——circle R=2](results/demo_20260909/circle_closed_loop.gif) | ![投影链回放对照](results/demo_20260909/projection_foldback_replay.png) |
 
+### 控制器横向对比摘要（LTV-MPC vs Pure Pursuit，同植物/限幅/周期）
+
+基于 `benchmark_tools/scripts/run_controller_compare.py`（完整数据见 [`docs/controller_compare.md`](docs/controller_compare.md)）：
+
+| 典型工况 | LTV-MPC（无补偿 V0.3 基线） | Pure Pursuit（`Ld = 0.30 m`） | 工程启示（驱动 V2 架构演进） |
+|---|---|---|---|
+| **折返蛇形弯（`foldback`）** | `COMPLETED`，`e_y_rms = 19.9 mm`，控制量变化 `0.0141` | `COMPLETED`，`e_y_rms = 22.7 mm`，控制量变化 `0.0208` | 投影门有效抑制跨段跳变，MPC 轨迹更平滑 |
+| **折返 + `0.15 s` 未建模滞后** | `STALL`（QP 不可行 `173` 次） | `COMPLETED`（几何追踪不依赖动力学前瞻） | 暴露模型失配瓶颈 → **V2 引入 `KinematicDelayPredictor` 彻底解决** |
+| **局部通道障碍避让（Group 5）** | 原生支持 $L_1+L_2$ 软走廊约束与前瞻速度协同 | 仅沿固定前瞻点几何追踪，需依赖外层重规划 | MPC 无需重规划即可完成平滑贴边绕障 |
+
 ### 表 1：Python 参考核心 4-track 基线（无噪声、理想速度跟踪）
 
 | track | 完成 | e_y_rms / m | e_y_p95 / m | e_y_max / m | e_psi_rms / rad | QP 失败 |
-|---|---|---|---|---|---|---|
-| straight | COMPLETED | 0.122 | 0.349 | 0.355 | 0.107 | 0 |
-| circle (R=2) | COMPLETED | 0.055 | 0.160 | 0.248 | 0.058 | 0 |
+|---|---|---:|---:|---:|---:|---:|
+| straight | COMPLETED | 0.000 | 0.000 | 0.000 | 0.000 | 0 |
+| circle | COMPLETED | 0.004 | 0.005 | 0.005 | 0.003 | 0 |
 | s_curve | COMPLETED | 0.073 | 0.229 | 0.255 | 0.069 | 0 |
 | u_turn | COMPLETED | 0.090 | 0.248 | 0.255 | 0.083 | 0 |
 
 ### 表 2：Gazebo / TurtleBot3 闭环冒烟测试（circle，90 s）
 
 | 指标 | 值 | 阈值 | 结果 |
-|---|---:|---:|---|
+|---|---:|---:|---:|
 | 行驶距离 / m | 21.77 | ≥ 3.0 | PASS |
 | 横向误差中位 / mm | 8.9 | ≤ 300 | PASS |
 | 横向误差 p95 / mm | 34.4 | — | observed |
@@ -103,9 +115,9 @@ flowchart LR
 
 ```bash
 source /opt/ros/humble/setup.bash
+cd ~/ros2_ws
 colcon build --packages-select linear_mpc_controller --cmake-args \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
   -Dosqp_DIR=/path/to/osqp_install/lib/cmake/osqp
 ```
 
@@ -140,15 +152,15 @@ ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888   # 小车经 Wi-Fi UD
 ros2 launch linear_mpc_controller leap_realcar_v2_slam_nav2.launch.py
 ```
 
-> 每次实车测试前建议重启导航栈：`controller_server` 的 tf2 缓冲区在运行约 7–8 分钟后存在冻结现象（导致 `FollowPath` 报 stale robot pose TF），详见 `eval/realcar_v2/REALCAR_V2_REPORT.md`。
+> 每次实车测试前建议重启导航栈：`controller_server` 的 tf2 缓冲区在运行约 7–8 分钟后存在冻结现象（导致 `FollowPath` 报 stale robot pose TF），根因定位与修复方案见 [`docs/phase_b_engineering_roadmap.md`](docs/phase_b_engineering_roadmap.md)。
 
 ---
 
 ## 已知限制与工程边界
 
 - **低速室内运动学平台**：实车验收在室内差速小车（`v_max = 0.22 m/s`，巡航 `~0.18 m/s`）上完成，尚未覆盖高速轮胎侧偏动力学工况。
-- **外部算力与 Wi-Fi UDP 通信**：当前架构为车端 ESP32-S3 经 2.4 GHz Wi-Fi UDP micro-ROS 接入外部 ROS 2 Humble 计算节点，未部署到板载 Linux；同时 `controller_server` 的 tf2 缓冲区在运行约 7–8 分钟后存在已知冻结问题，每次实车测试前需重启导航栈。
-- **纯陀螺积分航向残差**：EKF 仅融合轮速 `vx` 与 IMU `vyaw`（无绝对航向观测源），Group 5 绕障两趟实车均存在约 `2.1–2.2°` 的系统性终点航向残差（详见 `eval/realcar_v2/REALCAR_V2_REPORT.md`）。
+- **外部算力与 Wi-Fi UDP 通信**：当前架构为车端 ESP32-S3 经 2.4 GHz Wi-Fi UDP micro-ROS 接入外部 ROS 2 Humble 计算节点，未部署到板载 Linux；同时 `controller_server` 的 tf2 缓冲区在运行约 7–8 分钟后存在上游已知锁竞争冻结问题，每次实车测试前需重启导航栈（升级与 `transform_tolerance: 0.0` 修复见 [`docs/phase_b_engineering_roadmap.md`](docs/phase_b_engineering_roadmap.md)）。
+- **纯陀螺积分航向残差**：EKF 仅融合轮速 `vx` 与 IMU `vyaw`（无绝对航向观测源），Group 5 绕障两趟实车均存在约 `2.1–2.2°` 的系统性终点航向残差（物理拆解与标定/融合方案见 [`docs/phase_b_engineering_roadmap.md`](docs/phase_b_engineering_roadmap.md)）。
 - **轨迹服务器需开环输入**：闭环参考（`ref_end ≈ ref_start`）会在 cycle 0 触发 `reference_complete`；`tb3_smoke.sh` 与实车 runner 已规避。
 - **残差 RL 分支已冻结**：诚实负结果与复活条件归档于 `docs/residual_rl_postmortem.md`，当前所有公开实车与仿真指标均由纯确定性 C++ MPC 控制链产出。
 
@@ -159,6 +171,7 @@ ros2 launch linear_mpc_controller leap_realcar_v2_slam_nav2.launch.py
 | 文件 | 内容 |
 |---|---|
 | `eval/realcar_v2/REALCAR_V2_REPORT.md` | LEAP_ROS 实车 V2 闭环验证、系统辨识与 Group 1–5 真值报告 |
+| `docs/phase_b_engineering_roadmap.md` | 2.1° 航向残差归因、tf2 冻结根因修复与 Group 5 `n=10` 统计验收协议 |
 | `docs/mpc_model_derivation.md` | Frenet 误差、解析线性化、ZOH、凝聚 QP、降级阶梯 |
 | `docs/reference_feasibility_final.md` | A3 / A4 / A5 终态验收（签名路径） |
 | `docs/baseline_audit.md` | v0.2.1 冻结基线 + G1–G9 缺口审计 |
@@ -182,8 +195,8 @@ tools/                     v2_ablation_sim 物理闭环门禁、跨语言对照�
 mpc_core/                  ROS-free Python 参考核心（Frenet / 模型 / QP / MPC / 降级）
 trajectory_tools/          参考轨迹生成 + 曲率 / 速度补全
 benchmark_tools/           指标 + manifest + 离线基准脚本
-docs/                      模型推导、可行性、工程审计与部署指南
-results/                   历史离线基准、Gazebo 冒烟测试与归档证据
+docs/                      模型推导、可行性、Phase B 根因闭环与部署指南
+results/                   历史离线基准、Gazebo 冒烟测试与归档证据（索引见 results/README.md）
 ```
 
 ---
