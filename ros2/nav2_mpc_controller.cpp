@@ -16,6 +16,7 @@
 #include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_util/node_utils.hpp"
 #include "nav2_util/robot_utils.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "trajectory_adapter.hpp"
 
 namespace linear_mpc_controller
@@ -490,24 +491,35 @@ geometry_msgs::msg::TwistStamped LinearMpcNav2Controller::computeVelocityCommand
   }
   geometry_msgs::msg::PoseStamped pose_path;
   if (pose.header.frame_id != path_frame_id_) {
-    try {
-      pose_path = tf_->transform(
-        pose, path_frame_id_,
-        tf2::durationFromSec(tf_tolerance_));
-    } catch (const tf2::ExtrapolationException &) {
+    if (tf_tolerance_ <= 0.0) {
       try {
-        auto pose_latest = pose;
-        pose_latest.header.stamp = rclcpp::Time(0, 0, RCL_ROS_TIME);
-        pose_path = tf_->transform(
-          pose_latest, path_frame_id_,
-          tf2::durationFromSec(tf_tolerance_));
+        const auto tf_msg = tf_->lookupTransform(
+          path_frame_id_, pose.header.frame_id, tf2::TimePointZero);
+        tf2::doTransform(pose, pose_path, tf_msg);
       } catch (const tf2::TransformException & e) {
         throw ControllerTFException("B6B: tf transform failed: " +
                                            std::string(e.what()));
       }
-    } catch (const tf2::TransformException & e) {
-      throw ControllerTFException("B6B: tf transform failed: " +
-                                         std::string(e.what()));
+    } else {
+      try {
+        pose_path = tf_->transform(
+          pose, path_frame_id_,
+          tf2::durationFromSec(tf_tolerance_));
+      } catch (const tf2::ExtrapolationException &) {
+        try {
+          auto pose_latest = pose;
+          pose_latest.header.stamp = rclcpp::Time(0, 0, RCL_ROS_TIME);
+          pose_path = tf_->transform(
+            pose_latest, path_frame_id_,
+            tf2::durationFromSec(tf_tolerance_));
+        } catch (const tf2::TransformException & e) {
+          throw ControllerTFException("B6B: tf transform failed: " +
+                                             std::string(e.what()));
+        }
+      } catch (const tf2::TransformException & e) {
+        throw ControllerTFException("B6B: tf transform failed: " +
+                                           std::string(e.what()));
+      }
     }
   } else {
     pose_path = pose;
