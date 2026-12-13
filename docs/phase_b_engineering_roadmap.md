@@ -32,11 +32,11 @@
 
 该现象与 ROS 2 Humble 上游 `geometry2`（`< 0.25.6`）的已知并发缺陷（`ros2/geometry2#569` / `ros-planning/navigation2#3542`）高度一致：
 - `nav2_controller::ControllerServer` 内部的 `tf2_ros::Buffer` 在接收外部异步 TF 回调（`BufferCore::setTransform`）的同时，若控制线程携带非零超时容忍（`transform_tolerance: 0.2` / `tf_tolerance: 0.2`）调用 `lookupTransform` 进入条件变量定时等待，在 Wi-Fi UDP micro-ROS 偶发抖动导致消息乱序或突发堆积时，可能触发 `frame_mutex_` 与回调队列的锁竞争挂起，使该进程内的 TF 缓存时间轴停止推进。
-- 注意在 `ros2/nav2_mpc_controller.cpp` 的 `updatePathToCostmapTransform()` 中已采用无阻塞的 `tf2::TimePointZero` 查询，但 `nav2_util::getCurrentPose` 与 `transformPoseInTargetFrame` 仍受外部 `transform_tolerance` / `tf_tolerance` 参数控制。
+- 注意在 `ros2/nav2_mpc_controller.cpp` 的 `updatePathToCostmapTransform()` 中已采用无阻塞的 `tf2::TimePointZero` 查询；`computeVelocityCommands()` 在 `tf_tolerance > 0` 时调用 `tf_->transform(..., tf_tolerance_)`（并带 `ExtrapolationException` 回退），而当 `FollowPath.tf_tolerance <= 0.0` 时可直接走无阻塞 `tf2::TimePointZero` + `tf2::doTransform` 快速路径（保留 `0.5 s` 位姿陈旧守卫）。
 
 ### 2.2 生产级修复与工程防御
 1. **上游依赖升级**：在车端/外部算力 Ubuntu 22.04 环境中执行 `sudo apt update && sudo apt upgrade ros-humble-tf2-ros ros-humble-navigation2`，升级至包含 `BufferCore` 锁顺序修复的 `geometry2 >= 0.25.6` 版本。
-2. **配置侧无阻塞查询**：在 `config/leap_realcar_v2_nav2_slam.yaml` 中将 `controller_server` 的 `transform_tolerance` 与插件 `tf_tolerance` 设为 `0.0`（强制最新变换查询，消除定时器等待路径）。
+2. **配置侧与插件快速路径无阻塞查询**：在 `config/leap_realcar_v2_nav2_slam.yaml` 与 `config/leap_realcar_v2_nav2.yaml` 中将插件 `FollowPath.tf_tolerance` 设为 `0.0`，激活 `ros2/nav2_mpc_controller.cpp` 的 `tf2::TimePointZero` + `tf2::doTransform` 无阻塞快速路径（省去 SLAM 下 20 Hz 抛接 `ExtrapolationException` 开销并保留 `0.5 s` 位姿陈旧守卫；`local_costmap` 保持默认 `transform_tolerance: 0.3` 不受影响）。
 3. **生命周期看门狗兜底**：启用 `nav2_lifecycle_manager` 的节点心跳检测（`bond_timeout: 4.0`、`attempt_respawn_reconnection: true`），在极端通信异常时自动拉起控制器服务。
 
 ---
