@@ -4,6 +4,7 @@
 #define LINEAR_MPC_CONTROLLER__CONTROL__FRENET_CORRIDOR_HPP_
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "linear_mpc_controller/model/differential_drive_model.hpp"
@@ -26,6 +27,8 @@ struct FrenetCorridorParams
 class FrenetCorridorExtractor
 {
 public:
+  /// Returns true if world/path point (x, y) is occupied by a lethal obstacle cell
+  /// (raw LETHAL_OBSTACLE == 254, avoiding double inflation with r_safe).
   using LethalQuery = std::function<bool(double x, double y)>;
 
   explicit FrenetCorridorExtractor(const FrenetCorridorParams & params = FrenetCorridorParams{});
@@ -36,6 +39,7 @@ public:
   int preferredSide() const { return preferred_side_; }
 
   /// Extract N corridor bounds for anchors[1..N] (anchors has size N + 1).
+  /// Reuses internal scratch buffers to avoid per-cycle heap allocations in 20 Hz loops.
   std::vector<CorridorStepBound> extract(
     const std::vector<TrackPoint> & anchors,
     double current_ey,
@@ -44,6 +48,8 @@ public:
 private:
   FrenetCorridorParams params_;
   int preferred_side_ = 0;  // +1 left bypass, -1 right bypass, 0 open/uncommitted
+  std::vector<std::pair<double, double>> free_intervals_;
+  std::vector<std::pair<double, double>> candidates_;
 };
 
 }  // namespace linear_mpc_controller
