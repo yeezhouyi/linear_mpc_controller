@@ -261,6 +261,45 @@ void testPersistentOsqpHotUpdatesAcrossCurvature()
   assert(ctrl.solverHotUpdateCount() == static_cast<std::size_t>(n_steps - 1));
 }
 
+void testThinLidarFrontWallNoBlindHole()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.07;  // r_safe = 0.18, r_lon = 0.145
+  cp.comfort_margin_m = 0.06;
+  cp.hysteresis_bonus_m = 0.08;
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.50);
+
+  // Real-LiDAR 1-cell thin front face (5 cm deep at x in [0.80, 0.85], empty behind)
+  auto thin_wall = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    return (x >= 0.80 && x <= 0.85 && std::fabs(y) <= 0.10);
+  };
+
+  const auto bounds = ext.extract(prob.anchors(), 0.02, thin_wall);
+  assert(static_cast<int>(bounds.size()) == mp.N);
+  assert(ext.preferredSide() == 1);
+
+  const double r_lon = cp.robot_radius_m + 0.5 * cp.safety_margin_m;
+  int checked = 0;
+  for (int k = 0; k < mp.N; ++k) {
+    const double ax = prob.anchors()[static_cast<std::size_t>(k + 1)].x;
+    if (ax >= (0.80 - r_lon + 0.01) && ax <= (0.85 + r_lon - 0.01)) {
+      assert(bounds[static_cast<std::size_t>(k)].ey_min > 0.25);
+      assert(bounds[static_cast<std::size_t>(k)].ey_ref > 0.25);
+      ++checked;
+    }
+  }
+  assert(checked >= 10);
+}
+
 }  // namespace
 
 int main()
@@ -270,6 +309,7 @@ int main()
   testNarrowSqueezeAndReset();
   testExactPenaltyAndInfeasibilityImmunity();
   testPersistentOsqpHotUpdatesAcrossCurvature();
+  testThinLidarFrontWallNoBlindHole();
   std::cout << "ALL FRENET CORRIDOR & PERSISTENT OSQP TESTS PASSED.\n";
   return 0;
 }
