@@ -75,7 +75,7 @@ controller_server:
       corridor_safety_margin_m: 0.09
       corridor_comfort_margin_m: 0.06
       corridor_ramp_slope: 0.45
-      corridor_hysteresis_bonus_m: 0.08
+      corridor_hysteresis_bonus_m: 0.22
       corridor_slack_l1: 120.0
       corridor_slack_l2: 400.0
 
