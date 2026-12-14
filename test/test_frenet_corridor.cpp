@@ -367,6 +367,63 @@ void testHomotopyHysteresisSuppressesOneCellLidarJitter()
   assert(ext.preferredSide() == -1);
 }
 
+void testHomotopyLockPreventsCornerDominoFlip()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.09;  // r_safe = 0.20, r_lon = 0.155
+  cp.comfort_margin_m = 0.06;
+  cp.hysteresis_bonus_m = 0.22;
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.50);  // anchors[1..25] span x = 0.518..0.950 m
+
+  // Tick 1: left-biased obstacle -> commits to RIGHT (-1)
+  auto initial_left_biased = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    return (x >= 0.45 && x <= 1.15 && y >= -0.08 && y <= 0.18);
+  };
+  ext.extract(prob.anchors(), 0.0, initial_left_biased);
+  assert(ext.preferredSide() == -1);
+
+  // Tick 2 (Run 08 corner domino scenario):
+  // Leading face (x < 0.68, hitting k=0 at x=0.518) only leaves left near centerline (ey_lo=+0.11 m vs right -0.36 m),
+  // while subsequent sections (x >= 0.68) are full-width symmetric. Homotopy lock must hold ALL N=25 steps RIGHT!
+  auto domino_obs = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.45 && x < 0.68) {
+      return (y >= -0.16 && y <= -0.09);
+    }
+    if (x >= 0.68 && x <= 1.15) {
+      return (y >= -0.16 && y <= 0.16);
+    }
+    return false;
+  };
+  const auto b2 = ext.extract(prob.anchors(), -0.10, domino_obs);
+  assert(static_cast<int>(b2.size()) == mp.N);
+  assert(ext.preferredSide() == -1);
+  for (int k = 0; k < mp.N; ++k) {
+    assert(b2[static_cast<std::size_t>(k)].ey_max < 0.0);
+    assert(b2[static_cast<std::size_t>(k)].ey_ref < 0.0);
+  }
+
+  // Tick 3: sudden blockage on RIGHT -> immediate 1-tick release to LEFT (+1)
+  auto blocked_right = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.45 && x <= 1.15) {
+      return (y <= -0.10) || (std::fabs(y) <= 0.16);
+    }
+    return false;
+  };
+  ext.extract(prob.anchors(), -0.10, blocked_right);
+  assert(ext.preferredSide() == 1);
+}
+
 }  // namespace
 
 int main()
@@ -378,6 +435,7 @@ int main()
   testPersistentOsqpHotUpdatesAcrossCurvature();
   testThinLidarFrontWallNoBlindHole();
   testHomotopyHysteresisSuppressesOneCellLidarJitter();
+  testHomotopyLockPreventsCornerDominoFlip();
   std::cout << "ALL FRENET CORRIDOR & PERSISTENT OSQP TESTS PASSED.\n";
   return 0;
 }
