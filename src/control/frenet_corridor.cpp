@@ -107,6 +107,19 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
     }
 
     // 3) Spatial continuity + homotopy hysteresis interval selection
+    bool has_center_interval = false;
+    for (const auto & iv : candidates_) {
+      double c_lo = iv.first + r_safe;
+      double c_hi = iv.second - r_safe;
+      if (c_lo > c_hi) {
+        c_lo = c_hi = 0.5 * (iv.first + iv.second);
+      }
+      if (c_lo <= 1e-3 && c_hi >= -1e-3) {
+        has_center_interval = true;
+        break;
+      }
+    }
+
     double best_cost = std::numeric_limits<double>::infinity();
     std::pair<double, double> chosen = candidates_.front();
 
@@ -132,6 +145,11 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       double cost = 1.0 * dist_guide + 0.65 * dist_zero - 0.05 * std::min(width, 1.0);
       if (preferred_side_ != 0 && iv_side == preferred_side_) {
         cost -= params_.hysteresis_bonus_m;
+        // Homotopy lock: once committed around a centerline obstacle, never domino-flip
+        // mid-bypass to the opposite side as long as the committed side stays passable.
+        if (!has_center_interval && width >= min_pass_width) {
+          cost -= 10.0;
+        }
       }
       if (cost < best_cost) {
         best_cost = cost;
