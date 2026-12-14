@@ -349,9 +349,11 @@ void testHomotopyHysteresisSuppressesOneCellLidarJitter()
   assert(ext.preferredSide() == 1);
   check_shifted_left(b3);
 
-  // Tick 4: extreme 1-tick right-favoring glitch (left still passable 0.42 m >= 0.24 m) -> debounced!
-  ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.30));
+  // Tick 4: extreme 1-tick right-favoring glitch (left still passable 0.42 m >= 0.24 m)
+  // -> homotopy lock keeps BOTH preferredSide() and bounds ey_ref on LEFT (no domino flip)!
+  const auto b4 = ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.30));
   assert(ext.preferredSide() == 1);
+  check_shifted_left(b4);
 
   // Tick 5: left passage completely blocked (< min_pass_width) -> must flip to RIGHT (-1) immediately
   auto blocked_left = [](double x, double y) {
