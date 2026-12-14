@@ -40,6 +40,7 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
   std::vector<CorridorStepBound> out(static_cast<std::size_t>(N));
   double guide_ey = current_ey;
   bool any_split_around_zero = false;
+  bool preferred_side_seen_passable = false;
   int active_side_votes = 0;
 
   for (int k = 0; k < N; ++k) {
@@ -124,6 +125,9 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       int iv_side = 0;
       if (c_lo > 1e-3) iv_side = 1;
       else if (c_hi < -1e-3) iv_side = -1;
+      if (preferred_side_ != 0 && iv_side == preferred_side_ && width >= min_pass_width) {
+        preferred_side_seen_passable = true;
+      }
 
       double cost = 1.0 * dist_guide + 0.65 * dist_zero - 0.05 * std::min(width, 1.0);
       if (preferred_side_ != 0 && iv_side == preferred_side_) {
@@ -163,10 +167,23 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
 
   if (!any_split_around_zero) {
     preferred_side_ = 0;
-  } else if (active_side_votes > 0) {
-    preferred_side_ = 1;
-  } else if (active_side_votes < 0) {
-    preferred_side_ = -1;
+    opposite_side_streak_ = 0;
+  } else {
+    const int winning_side =
+      (active_side_votes > 0) ? 1 : (active_side_votes < 0 ? -1 : 0);
+    if (winning_side != 0) {
+      if (preferred_side_ == 0 || winning_side == preferred_side_) {
+        preferred_side_ = winning_side;
+        opposite_side_streak_ = 0;
+      } else {
+        ++opposite_side_streak_;
+        const int req_ticks = std::max(1, params_.side_switch_debounce_ticks);
+        if (!preferred_side_seen_passable || opposite_side_streak_ >= req_ticks) {
+          preferred_side_ = winning_side;
+          opposite_side_streak_ = 0;
+        }
+      }
+    }
   }
 
   // 5) Symmetric backward + forward spatial slope ramp on ey_ref so steering
