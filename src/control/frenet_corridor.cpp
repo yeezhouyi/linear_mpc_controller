@@ -32,11 +32,15 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
   const double r_robot = std::max(0.02, params_.robot_radius_m);
   const double r_safe = r_robot + std::max(0.0, params_.safety_margin_m);
   const double r_lon = r_robot + 0.5 * std::max(0.0, params_.safety_margin_m);
+  // Sample densely (< 5 cm costmap cell) along +/- r_lon so 1-cell LiDAR thin walls never slip through.
+  const int lon_steps = std::max(1, static_cast<int>(std::ceil(r_lon / 0.04)));
+  const double lon_step = r_lon / static_cast<double>(lon_steps);
   const double min_pass_width = 2.0 * r_robot + 0.02;
 
   std::vector<CorridorStepBound> out(static_cast<std::size_t>(N));
   double guide_ey = current_ey;
   bool any_split_around_zero = false;
+  bool preferred_side_seen_passable = false;
   int active_side_votes = 0;
 
   for (int k = 0; k < N; ++k) {
@@ -46,7 +50,7 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
     const double nx = -ty;  // left normal
     const double ny =  tx;
 
-    // 1) Sample lateral cross-section with 3-point longitudinal footprint check
+    // 1) Sample lateral cross-section with dense longitudinal footprint check
     free_intervals_.clear();
     bool in_free = false;
     double seg_start = -actual_half_w;
@@ -55,10 +59,14 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       const double d = -actual_half_w + i * step;
       const double cx = a.x + d * nx;
       const double cy = a.y + d * ny;
-      const bool hit =
-        is_lethal(cx, cy) ||
-        is_lethal(cx + r_lon * tx, cy + r_lon * ty) ||
-        is_lethal(cx - r_lon * tx, cy - r_lon * ty);
+      bool hit = false;
+      for (int j = -lon_steps; j <= lon_steps; ++j) {
+        const double dl = j * lon_step;
+        if (is_lethal(cx + dl * tx, cy + dl * ty)) {
+          hit = true;
+          break;
+        }
+      }
 
       if (!hit) {
         if (!in_free) {
@@ -98,7 +106,26 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       continue;
     }
 
-    // 3) Spatial continuity + homotopy hysteresis interval selection
+    // 3) Spatial continuity + homotopy lock interval selection
+    bool has_center_iv = false;
+    bool has_locked_side_iv = false;
+    for (const auto & iv : candidates_) {
+      const double width = iv.second - iv.first;
+      double c_lo = iv.first + r_safe;
+      double c_hi = iv.second - r_safe;
+      if (c_lo > c_hi) {
+        c_lo = c_hi = 0.5 * (iv.first + iv.second);
+      }
+      int iv_side = 0;
+      if (c_lo > 1e-3) iv_side = 1;
+      else if (c_hi < -1e-3) iv_side = -1;
+      if (iv_side == 0) {
+        has_center_iv = true;
+      } else if (preferred_side_ != 0 && iv_side == preferred_side_ && width >= min_pass_width) {
+        has_locked_side_iv = true;
+      }
+    }
+
     double best_cost = std::numeric_limits<double>::infinity();
     std::pair<double, double> chosen = candidates_.front();
 
@@ -117,6 +144,15 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       int iv_side = 0;
       if (c_lo > 1e-3) iv_side = 1;
       else if (c_hi < -1e-3) iv_side = -1;
+      if (preferred_side_ != 0 && iv_side == preferred_side_ && width >= min_pass_width) {
+        preferred_side_seen_passable = true;
+      }
+      // Homotopy lock: once committed around a centerline obstacle, skip opposite-side
+      // candidates on split sections as long as the committed side stays passable.
+      if (preferred_side_ != 0 && !has_center_iv && has_locked_side_iv &&
+          iv_side == -preferred_side_) {
+        continue;
+      }
 
       double cost = 1.0 * dist_guide + 0.65 * dist_zero - 0.05 * std::min(width, 1.0);
       if (preferred_side_ != 0 && iv_side == preferred_side_) {
@@ -156,10 +192,23 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
 
   if (!any_split_around_zero) {
     preferred_side_ = 0;
-  } else if (active_side_votes > 0) {
-    preferred_side_ = 1;
-  } else if (active_side_votes < 0) {
-    preferred_side_ = -1;
+    opposite_side_streak_ = 0;
+  } else {
+    const int winning_side =
+      (active_side_votes > 0) ? 1 : (active_side_votes < 0 ? -1 : 0);
+    if (winning_side != 0) {
+      if (preferred_side_ == 0 || winning_side == preferred_side_) {
+        preferred_side_ = winning_side;
+        opposite_side_streak_ = 0;
+      } else {
+        ++opposite_side_streak_;
+        const int req_ticks = std::max(1, params_.side_switch_debounce_ticks);
+        if (!preferred_side_seen_passable || opposite_side_streak_ >= req_ticks) {
+          preferred_side_ = winning_side;
+          opposite_side_streak_ = 0;
+        }
+      }
+    }
   }
 
   // 5) Symmetric backward + forward spatial slope ramp on ey_ref so steering
