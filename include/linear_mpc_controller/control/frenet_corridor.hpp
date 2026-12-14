@@ -21,7 +21,8 @@ struct FrenetCorridorParams
   double safety_margin_m = 0.07;     // extra clearance outside robot_radius_m (m)
   double comfort_margin_m = 0.06;    // extra comfort offset for ey_ref inside corridor (m)
   double ramp_slope = 0.45;          // max |d(ey_ref)/ds| spatial preview ramp (m/m)
-  double hysteresis_bonus_m = 0.08;  // temporal side-lock bonus preventing L/R chatter (m)
+  double hysteresis_bonus_m = 0.22;  // temporal side-lock bonus preventing L/R chatter (m)
+  int side_switch_debounce_ticks = 4;  // consecutive ticks before flipping when old side is still passable
 };
 
 class FrenetCorridorExtractor
@@ -35,7 +36,7 @@ public:
 
   void setParams(const FrenetCorridorParams & params) { params_ = params; }
   const FrenetCorridorParams & params() const { return params_; }
-  void reset() { preferred_side_ = 0; }
+  void reset() { preferred_side_ = 0; opposite_side_streak_ = 0; }
   int preferredSide() const { return preferred_side_; }
 
   /// Extract N corridor bounds for anchors[1..N] (anchors has size N + 1).
@@ -48,6 +49,7 @@ public:
 private:
   FrenetCorridorParams params_;
   int preferred_side_ = 0;  // +1 left bypass, -1 right bypass, 0 open/uncommitted
+  int opposite_side_streak_ = 0;
   std::vector<std::pair<double, double>> free_intervals_;
   std::vector<std::pair<double, double>> candidates_;
 };

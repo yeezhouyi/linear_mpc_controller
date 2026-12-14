@@ -133,3 +133,71 @@ def test_sysid_parameter_recovery():
     ld_fit = calibrate_lag_and_delay(t, u, y)
     assert abs(ld_fit["delay_s"] - 0.055) <= 0.01
     assert abs(ld_fit["tau_s"] - 0.085) <= 0.01
+
+
+def test_summarize_g5_batch_single_and_multi(tmp_path):
+    g5_dir = EVAL_DIR / "realcar_v2" / "scripts"
+    if str(g5_dir) not in sys.path:
+        sys.path.insert(0, str(g5_dir))
+
+    from summarize_g5_batch import (
+        format_markdown_table,
+        load_eval_records,
+        resolve_input_files,
+        summarize_records,
+    )
+
+    sample1 = {
+        "status": "SUCCEEDED",
+        "elapsed_s": 15.0,
+        "icp_end_err_mm": 40.0,
+        "icp_yaw_err_deg": 2.0,
+        "icp_max_lateral_detour_mm": 280.0,
+        "icp_min_chassis_to_box_clearance_mm": 75.0,
+    }
+    sample2 = {
+        "status": "FAILED",
+        "elapsed_s": 16.0,
+        "icp_end_err_mm": 50.0,
+        "icp_yaw_err_deg": 1.0,
+        "icp_max_lateral_detour_mm": 310.0,
+        "icp_min_chassis_to_box_clearance_mm": 0.0,
+    }
+
+    p1 = tmp_path / "run_1_eval.json"
+    p2 = tmp_path / "run_2_eval.json"
+    import json
+    p1.write_text(json.dumps(sample1), encoding="utf-8")
+    p2.write_text(json.dumps(sample2), encoding="utf-8")
+
+    # n = 1 compatibility (std must be 0.0, no division by zero)
+    s1 = summarize_records(load_eval_records([p1]))
+    assert s1["count"] == 1
+    assert s1["succeeded_count"] == 1
+    assert s1["zero_collision_count"] == 1
+    assert s1["metrics"]["icp_end_err_mm"]["mean"] == 40.0
+    assert s1["metrics"]["icp_end_err_mm"]["std"] == 0.0
+
+    # n = 2 with ddof=1 sample std, min/max worst-case rules, and glob resolution
+    paths = resolve_input_files([str(tmp_path / "run_*_eval.json")])
+    assert len(paths) == 2
+    s2 = summarize_records(load_eval_records(paths))
+    assert s2["count"] == 2
+    assert s2["succeeded_count"] == 1
+    assert s2["zero_collision_count"] == 1
+    clr = s2["metrics"]["icp_min_chassis_to_box_clearance_mm"]
+    assert math.isclose(clr["mean"], 37.5)
+    assert math.isclose(clr["std"], math.sqrt((75.0 - 37.5) ** 2 + (0.0 - 37.5) ** 2))
+    assert clr["worst"] == 0.0 and clr["worst_file"] == "run_2_eval.json"
+
+    end_err = s2["metrics"]["icp_end_err_mm"]
+    assert math.isclose(end_err["mean"], 45.0)
+    assert math.isclose(end_err["std"], math.sqrt(50.0))
+    assert end_err["worst"] == 50.0 and end_err["worst_file"] == "run_2_eval.json"
+
+    yaw = s2["metrics"]["icp_yaw_err_deg"]
+    assert yaw["worst"] == 2.0 and yaw["worst_file"] == "run_1_eval.json"
+
+    md = format_markdown_table(s2)
+    assert "`n = 2`" in md
+    assert "最小车体净距（mm）" in md

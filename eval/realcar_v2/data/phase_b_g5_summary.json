@@ -1,0 +1,177 @@
+{
+  "count": 11,
+  "succeeded_count": 11,
+  "success_rate": 1.0,
+  "failed_files": [],
+  "zero_collision_count": 11,
+  "zero_collision_rate": 1.0,
+  "collision_files": [],
+  "metrics": {
+    "icp_min_chassis_to_box_clearance_mm": {
+      "label": "最小车体净距（mm）",
+      "target": ">= 40.0 mm",
+      "unit": "mm",
+      "decimals": 2,
+      "worst_mode": "min",
+      "mean": 110.36818181818181,
+      "std": 40.43225811605922,
+      "min": 19.01,
+      "max": 165.63,
+      "worst": 19.01,
+      "worst_file": "phase_b_g5_run03_eval.json"
+    },
+    "icp_max_lateral_detour_mm": {
+      "label": "最大侧向绕行偏移（mm）",
+      "target": "260–330 mm",
+      "unit": "mm",
+      "decimals": 2,
+      "worst_mode": "max",
+      "mean": 314.43636363636364,
+      "std": 63.67737718730684,
+      "min": 229.03,
+      "max": 431.34,
+      "worst": 431.34,
+      "worst_file": "phase_b_g5_run10_eval.json"
+    },
+    "icp_end_err_mm": {
+      "label": "ICP 终点位置误差（mm）",
+      "target": "<= 55.0 mm",
+      "unit": "mm",
+      "decimals": 2,
+      "worst_mode": "max",
+      "mean": 30.86,
+      "std": 13.870292715007855,
+      "min": 9.78,
+      "max": 53.55,
+      "worst": 53.55,
+      "worst_file": "phase_b_g5_run04_eval.json"
+    },
+    "icp_yaw_err_deg": {
+      "label": "ICP 终点航向误差（deg）",
+      "target": "<= 2.5°（标定后 <= 1.0°）",
+      "unit": "°",
+      "decimals": 3,
+      "worst_mode": "max",
+      "mean": 1.283909090909091,
+      "std": 0.933641842951081,
+      "min": 0.06,
+      "max": 3.684,
+      "worst": 3.684,
+      "worst_file": "phase_b_g5_run06_eval.json"
+    },
+    "elapsed_s": {
+      "label": "单趟总耗时（s）",
+      "target": "14.0–16.5 s",
+      "unit": "s",
+      "decimals": 2,
+      "worst_mode": "max",
+      "mean": 15.88,
+      "std": 1.8989049475947972,
+      "min": 14.64,
+      "max": 21.2,
+      "worst": 21.2,
+      "worst_file": "phase_b_g5_run02_eval.json"
+    }
+  },
+  "runs": [
+    {
+      "file": "phase_b_g5_run01_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 16.89,
+      "icp_min_chassis_to_box_clearance_mm": 105.65,
+      "icp_max_lateral_detour_mm": 262.64,
+      "icp_end_err_mm": 35.16,
+      "icp_yaw_err_deg": 0.756
+    },
+    {
+      "file": "phase_b_g5_run02_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 21.2,
+      "icp_min_chassis_to_box_clearance_mm": 76.85,
+      "icp_max_lateral_detour_mm": 359.92,
+      "icp_end_err_mm": 19.38,
+      "icp_yaw_err_deg": 1.388
+    },
+    {
+      "file": "phase_b_g5_run03_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 14.66,
+      "icp_min_chassis_to_box_clearance_mm": 19.01,
+      "icp_max_lateral_detour_mm": 287.43,
+      "icp_end_err_mm": 9.78,
+      "icp_yaw_err_deg": 1.421
+    },
+    {
+      "file": "phase_b_g5_run04_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 15.16,
+      "icp_min_chassis_to_box_clearance_mm": 165.63,
+      "icp_max_lateral_detour_mm": 279.84,
+      "icp_end_err_mm": 53.55,
+      "icp_yaw_err_deg": 1.327
+    },
+    {
+      "file": "phase_b_g5_run05_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 14.85,
+      "icp_min_chassis_to_box_clearance_mm": 95.71,
+      "icp_max_lateral_detour_mm": 271.62,
+      "icp_end_err_mm": 22.16,
+      "icp_yaw_err_deg": 1.094
+    },
+    {
+      "file": "phase_b_g5_run06_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 15.58,
+      "icp_min_chassis_to_box_clearance_mm": 106.84,
+      "icp_max_lateral_detour_mm": 392.23,
+      "icp_end_err_mm": 38.17,
+      "icp_yaw_err_deg": 3.684
+    },
+    {
+      "file": "phase_b_g5_run07_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 14.65,
+      "icp_min_chassis_to_box_clearance_mm": 162.21,
+      "icp_max_lateral_detour_mm": 303.77,
+      "icp_end_err_mm": 53.51,
+      "icp_yaw_err_deg": 1.572
+    },
+    {
+      "file": "phase_b_g5_run08_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 15.35,
+      "icp_min_chassis_to_box_clearance_mm": 129.1,
+      "icp_max_lateral_detour_mm": 369.67,
+      "icp_end_err_mm": 27.61,
+      "icp_yaw_err_deg": 0.06
+    },
+    {
+      "file": "phase_b_g5_run09_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 14.64,
+      "icp_min_chassis_to_box_clearance_mm": 102.13,
+      "icp_max_lateral_detour_mm": 271.31,
+      "icp_end_err_mm": 18.18,
+      "icp_yaw_err_deg": 0.465
+    },
+    {
+      "file": "phase_b_g5_run10_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 16.2,
+      "icp_min_chassis_to_box_clearance_mm": 122.95,
+      "icp_max_lateral_detour_mm": 431.34,
+      "icp_end_err_mm": 31.63,
+      "icp_yaw_err_deg": 1.588
+    },
+    {
+      "file": "phase_b_g5_run11_eval.json",
+      "status": "SUCCEEDED",
+      "elapsed_s": 15.5,
+      "icp_min_chassis_to_box_clearance_mm": 127.97,
+      "icp_max_lateral_detour_mm": 229.03,
+      "icp_end_err_mm": 30.33,
+      "icp_yaw_err_deg": 0.768
+    }
+  ]
+}

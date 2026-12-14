@@ -261,6 +261,169 @@ void testPersistentOsqpHotUpdatesAcrossCurvature()
   assert(ctrl.solverHotUpdateCount() == static_cast<std::size_t>(n_steps - 1));
 }
 
+void testThinLidarFrontWallNoBlindHole()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.07;  // r_safe = 0.18, r_lon = 0.145
+  cp.comfort_margin_m = 0.06;
+  cp.hysteresis_bonus_m = 0.08;
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.50);
+
+  // Real-LiDAR 1-cell thin front face (5 cm deep at x in [0.80, 0.85], empty behind)
+  auto thin_wall = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    return (x >= 0.80 && x <= 0.85 && std::fabs(y) <= 0.10);
+  };
+
+  const auto bounds = ext.extract(prob.anchors(), 0.02, thin_wall);
+  assert(static_cast<int>(bounds.size()) == mp.N);
+  assert(ext.preferredSide() == 1);
+
+  const double r_lon = cp.robot_radius_m + 0.5 * cp.safety_margin_m;
+  int checked = 0;
+  for (int k = 0; k < mp.N; ++k) {
+    const double ax = prob.anchors()[static_cast<std::size_t>(k + 1)].x;
+    if (ax >= (0.80 - r_lon + 0.01) && ax <= (0.85 + r_lon - 0.01)) {
+      assert(bounds[static_cast<std::size_t>(k)].ey_min > 0.25);
+      assert(bounds[static_cast<std::size_t>(k)].ey_ref > 0.25);
+      ++checked;
+    }
+  }
+  assert(checked >= 10);
+}
+
+void testHomotopyHysteresisSuppressesOneCellLidarJitter()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.09;  // r_safe = 0.20
+  cp.comfort_margin_m = 0.06;
+  // Use default hysteresis_bonus_m (0.22) & side_switch_debounce_ticks (4)
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.35);
+
+  auto make_box = [](double y_lo, double y_hi) {
+    return [y_lo, y_hi](double x, double y) {
+      if (std::fabs(y) > 0.72) return true;
+      return (x >= 0.70 && x <= 0.76 && y >= y_lo && y <= y_hi);
+    };
+  };
+
+  auto check_shifted_left = [&](const std::vector<CorridorStepBound> & b) {
+    int n_obs = 0;
+    for (int k = 0; k < mp.N; ++k) {
+      const double ax = prob.anchors()[static_cast<std::size_t>(k + 1)].x;
+      if (ax >= 0.65 && ax <= 0.80) {
+        assert(b[static_cast<std::size_t>(k)].ey_ref > 0.25);
+        ++n_obs;
+      }
+    }
+    assert(n_obs >= 3);
+  };
+
+  // Tick 1: slightly biased right -> LEFT (+1) is clearly closer -> commit LEFT
+  const auto b1 = ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.08));
+  assert(ext.preferredSide() == 1);
+  check_shifted_left(b1);
+
+  // Tick 2 & 3: 1-cell (+5 cm) and 2-cell (+10 cm) LiDAR jitter on left edge -> must stay LEFT (+1)
+  const auto b2 = ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.13));
+  assert(ext.preferredSide() == 1);
+  check_shifted_left(b2);
+
+  const auto b3 = ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.18));
+  assert(ext.preferredSide() == 1);
+  check_shifted_left(b3);
+
+  // Tick 4: extreme 1-tick right-favoring glitch (left still passable 0.42 m >= 0.24 m)
+  // -> homotopy lock keeps BOTH preferredSide() and bounds ey_ref on LEFT (no domino flip)!
+  const auto b4 = ext.extract(prob.anchors(), 0.0, make_box(-0.15, 0.30));
+  assert(ext.preferredSide() == 1);
+  check_shifted_left(b4);
+
+  // Tick 5: left passage completely blocked (< min_pass_width) -> must flip to RIGHT (-1) immediately
+  auto blocked_left = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.70 && x <= 0.76) {
+      return (y >= 0.20) || (y >= -0.15 && y <= 0.08);
+    }
+    return false;
+  };
+  ext.extract(prob.anchors(), 0.0, blocked_left);
+  assert(ext.preferredSide() == -1);
+}
+
+void testHomotopyLockPreventsCornerDominoFlip()
+{
+  FrenetCorridorParams cp;
+  cp.half_width_m = 0.75;
+  cp.robot_radius_m = 0.11;
+  cp.safety_margin_m = 0.09;  // r_safe = 0.20, r_lon = 0.155
+  cp.comfort_margin_m = 0.06;
+  cp.hysteresis_bonus_m = 0.22;
+  FrenetCorridorExtractor ext(cp);
+
+  auto traj = makeStraight(1.8, 0.18);
+  MpcParams mp;
+  mp.Ts = 0.10;
+  mp.N = 25;
+  CondensedMpcProblem prob(mp, traj, 0.50);  // anchors[1..25] span x = 0.518..0.950 m
+
+  // Tick 1: left-biased obstacle -> commits to RIGHT (-1)
+  auto initial_left_biased = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    return (x >= 0.45 && x <= 1.15 && y >= -0.08 && y <= 0.18);
+  };
+  ext.extract(prob.anchors(), 0.0, initial_left_biased);
+  assert(ext.preferredSide() == -1);
+
+  // Tick 2 (Run 08 corner domino scenario):
+  // Leading face (x < 0.68, hitting k=0 at x=0.518) only leaves left near centerline (ey_lo=+0.11 m vs right -0.36 m),
+  // while subsequent sections (x >= 0.68) are full-width symmetric. Homotopy lock must hold ALL N=25 steps RIGHT!
+  auto domino_obs = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.45 && x < 0.68) {
+      return (y >= -0.16 && y <= -0.09);
+    }
+    if (x >= 0.68 && x <= 1.15) {
+      return (y >= -0.16 && y <= 0.16);
+    }
+    return false;
+  };
+  const auto b2 = ext.extract(prob.anchors(), -0.10, domino_obs);
+  assert(static_cast<int>(b2.size()) == mp.N);
+  assert(ext.preferredSide() == -1);
+  for (int k = 0; k < mp.N; ++k) {
+    assert(b2[static_cast<std::size_t>(k)].ey_max < 0.0);
+    assert(b2[static_cast<std::size_t>(k)].ey_ref < 0.0);
+  }
+
+  // Tick 3: sudden blockage on RIGHT -> immediate 1-tick release to LEFT (+1)
+  auto blocked_right = [](double x, double y) {
+    if (std::fabs(y) > 0.72) return true;
+    if (x >= 0.45 && x <= 1.15) {
+      return (y <= -0.10) || (std::fabs(y) <= 0.16);
+    }
+    return false;
+  };
+  ext.extract(prob.anchors(), -0.10, blocked_right);
+  assert(ext.preferredSide() == 1);
+}
+
 }  // namespace
 
 int main()
@@ -270,6 +433,9 @@ int main()
   testNarrowSqueezeAndReset();
   testExactPenaltyAndInfeasibilityImmunity();
   testPersistentOsqpHotUpdatesAcrossCurvature();
+  testThinLidarFrontWallNoBlindHole();
+  testHomotopyHysteresisSuppressesOneCellLidarJitter();
+  testHomotopyLockPreventsCornerDominoFlip();
   std::cout << "ALL FRENET CORRIDOR & PERSISTENT OSQP TESTS PASSED.\n";
   return 0;
 }
