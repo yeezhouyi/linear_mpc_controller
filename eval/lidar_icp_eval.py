@@ -222,6 +222,7 @@ def point_to_line_icp(
 def evaluate_scan_sequence(
     scans: Sequence[np.ndarray],
     max_step_init: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ref_trim_ratio: float = 0.65,
 ) -> Dict[str, Any]:
     """Evaluate a sequence of (N_i, 2) scans sequentially and vs first scan."""
     if len(scans) < 2:
@@ -244,7 +245,7 @@ def evaluate_scan_sequence(
             accepted_count += 1
         else:
             rejected_count += 1
-        ref_res = point_to_line_icp(cur, ref0, init_pose=seq_pose)
+        ref_res = point_to_line_icp(cur, ref0, init_pose=seq_pose, trim_ratio=ref_trim_ratio)
         rows.append({
             "index": idx,
             "step_accepted": step_res.accepted,
