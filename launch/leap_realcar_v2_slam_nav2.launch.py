@@ -26,7 +26,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("linear_sign", default_value="1.0"),
         DeclareLaunchArgument("angular_sign", default_value="1.0"),
-        DeclareLaunchArgument("gyro_scale_factor", default_value="1.0"),
+        DeclareLaunchArgument("gyro_scale_factor", default_value="0.9941"),
 
         Node(
             package="tf2_ros",

@@ -32,6 +32,9 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
   const double r_robot = std::max(0.02, params_.robot_radius_m);
   const double r_safe = r_robot + std::max(0.0, params_.safety_margin_m);
   const double r_lon = r_robot + 0.5 * std::max(0.0, params_.safety_margin_m);
+  // Sample densely (< 5 cm costmap cell) along +/- r_lon so 1-cell LiDAR thin walls never slip through.
+  const int lon_steps = std::max(1, static_cast<int>(std::ceil(r_lon / 0.04)));
+  const double lon_step = r_lon / static_cast<double>(lon_steps);
   const double min_pass_width = 2.0 * r_robot + 0.02;
 
   std::vector<CorridorStepBound> out(static_cast<std::size_t>(N));
@@ -46,7 +49,7 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
     const double nx = -ty;  // left normal
     const double ny =  tx;
 
-    // 1) Sample lateral cross-section with 3-point longitudinal footprint check
+    // 1) Sample lateral cross-section with dense longitudinal footprint check
     free_intervals_.clear();
     bool in_free = false;
     double seg_start = -actual_half_w;
@@ -55,10 +58,14 @@ std::vector<CorridorStepBound> FrenetCorridorExtractor::extract(
       const double d = -actual_half_w + i * step;
       const double cx = a.x + d * nx;
       const double cy = a.y + d * ny;
-      const bool hit =
-        is_lethal(cx, cy) ||
-        is_lethal(cx + r_lon * tx, cy + r_lon * ty) ||
-        is_lethal(cx - r_lon * tx, cy - r_lon * ty);
+      bool hit = false;
+      for (int j = -lon_steps; j <= lon_steps; ++j) {
+        const double dl = j * lon_step;
+        if (is_lethal(cx + dl * tx, cy + dl * ty)) {
+          hit = true;
+          break;
+        }
+      }
 
       if (!hit) {
         if (!in_free) {
