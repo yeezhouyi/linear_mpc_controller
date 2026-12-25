@@ -5,7 +5,7 @@
 面向差速移动机器人的 **C++17 持久化 OSQP 线性时变 MPC 局部规控器**（ROS 2 / Nav2 控制器插件 + Python 参考核心双实现）。项目覆盖从运动学建模、投影接受门/重捕获、延迟补偿、角速度扰动观测器（Yaw DOB）、两段式末端停靠（Terminal Docking）到 **`local_costmap` 实时 $L_1+L_2$ 软走廊动态绕障**的完整链路，并已在真实差速小车（LEAP_ROS：ESP32-S3 + 霍尔编码器 + 6-DoF IMU + 360° 2D LiDAR，ROS 2 Humble + EKF + `slam_toolbox` + Nav2）上完成 **Group 1–5 闭环实车验收与 Phase B `n = 11` 重复性统计验证**，全部实车指标由 2D LiDAR Point-to-Line ICP 真值（0 拒识帧）与物理尺测量交叉核验。
 
 - **实时求解性能**：OSQP 求解器持久化热更新（固定 CSC 稀疏模板，首拍 1 次 `osqp_setup()`，后续零 workspace 重分配）+ 零堆分配走廊提取器，在 WSL2 与 4 核 Humble VM 上实测稳态求解中位数 **`p50 = 249–359 us`**（20 Hz / 50 ms 控制周期内占比 `< 1%`）。
-- **端到端验证体系**：`21/21` CTest 跨语言/行为回归测试 + `4/4` Python 评估单测 + `v2_ablation_sim` 物理闭环门禁 + 实车 Group 1–5 & Phase B `n = 11` 真值实验（完整报告见 [`eval/realcar_v2/REALCAR_V2_REPORT.md`](eval/realcar_v2/REALCAR_V2_REPORT.md) 与 [`docs/phase_b_engineering_roadmap.md`](docs/phase_b_engineering_roadmap.md)）。
+- **端到端验证体系**：`21/21` CTest 跨语言/行为回归测试 + `5/5` Python 评估单测 + `v2_ablation_sim` 物理闭环门禁 + 实车 Group 1–5 & Phase B `n = 11` 真值实验（完整报告见 [`eval/realcar_v2/REALCAR_V2_REPORT.md`](eval/realcar_v2/REALCAR_V2_REPORT.md) 与 [`docs/phase_b_engineering_roadmap.md`](docs/phase_b_engineering_roadmap.md)）。
 
 ---
 
