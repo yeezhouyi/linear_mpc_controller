@@ -48,7 +48,7 @@
 | `A0` | Pure MPC Baseline (`sign=+1`) | `ABORTED` (`4.29 s`) | `909.76 mm` | `13.71 deg` | `9.20 mm` *(first 2.6 s)* | `914.46 mm` / `2.65 mm` |
 | `A1` | `+DelayPredictor` (`sign=-1`) | `TIMEOUT` (`19.20 s`) | `148.02 mm` | `10.34 deg` | **`4.99 mm`** | `159.04 mm` / `13.76 mm` |
 | `A2` | `+Delay + TerminalDocking` | `SUCCEEDED` (`10.28 s`) | `25.05 mm` | **`0.015 deg`** | `11.17 mm` | `9.23 mm` / `6.48 mm` |
-| **`A3`** | **Full V2 (`+Delay + Yaw DOB + Docking`)** | **`SUCCEEDED` (`9.94 s`)** | **`10.87 mm` (83.7x vs A0)** | `0.942 deg` | `13.81 mm` | **`7.46 mm` / `3.24 mm`** |
+| **`A3`** | **Full V2 (`+Delay + Yaw DOB + Docking`)** | **`SUCCEEDED` (`9.94 s`)** | **`10.87 mm`** | `0.942 deg` | `13.81 mm` | **`7.46 mm` / `3.24 mm`** |
 
 ### Group 5: Real-Car On-Path Box Bypass (C++17 OSQP Soft Corridor, `L=1.20 m`, box on the path centreline)
 
